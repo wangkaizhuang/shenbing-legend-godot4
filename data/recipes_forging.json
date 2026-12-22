@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 2,
+  "levels": [
+    {
+      "targetLevel": 1,
+      "successRate": 1.0,
+      "goldCost": 50,
+      "stoneTier": "low",
+      "stoneQty": 1
+    },
+    {
+      "targetLevel": 2,
+      "successRate": 1.0,
+      "goldCost": 90,
+      "stoneTier": "low",
+      "stoneQty": 1
+    },
+    {
+      "targetLevel": 3,
+      "successRate": 1.0,
+      "goldCost": 140,
+      "stoneTier": "low",
+      "stoneQty": 2
+    },
+    {
+      "targetLevel": 4,
+      "successRate": 0.85,
+      "goldCost": 220,
+      "stoneTier": "mid",
+      "stoneQty": 2
+    },
+    {
+      "targetLevel": 5,
+      "successRate": 0.75,
+      "goldCost": 320,
+      "stoneTier": "mid",
+      "stoneQty": 3
+    },
+    {
+      "targetLevel": 6,
+      "successRate": 0.65,
+      "goldCost": 450,
+      "stoneTier": "mid",
+      "stoneQty": 3
+    },
+    {
+      "targetLevel": 7,
+      "successRate": 0.55,
+      "goldCost": 620,
+      "stoneTier": "high",
+      "stoneQty": 4
+    },
+    {
+      "targetLevel": 8,
+      "successRate": 0.45,
+      "goldCost": 850,
+      "stoneTier": "high",
+      "stoneQty": 5
+    },
+    {
+      "targetLevel": 9,
+      "successRate": 0.35,
+      "goldCost": 1150,
+      "stoneTier": "high",
+      "stoneQty": 6
+    },
+    {
+      "targetLevel": 10,
+      "successRate": 0.25,
+      "goldCost": 1600,
+      "stoneTier": "high",
+      "stoneQty": 8
+    }
+  ]
+}

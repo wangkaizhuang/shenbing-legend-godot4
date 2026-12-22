@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "modes": {
+    "standard": {
+      "hpLossMult": 1.0,
+      "mpCostMult": 1.0,
+      "expMult": 1.0,
+      "forgeAlwaysSuccess": false
+    },
+    "lucky_invincible": {
+      "hpLossMult": 0.0,
+      "mpCostMult": 0.0,
+      "expMult": 3.0,
+      "forgeAlwaysSuccess": true
+    }
+  }
+}

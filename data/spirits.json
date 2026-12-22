@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 2,
+  "lines": [
+    {
+      "lineId": "ice_moon",
+      "role": "RangedControl",
+      "stages": [
+        "紫月幼兽",
+        "紫月兽",
+        "紫月神兽"
+      ],
+      "evoLevels": [
+        10,
+        20
+      ]
+    },
+    {
+      "lineId": "stone_golem",
+      "role": "MeleeTank",
+      "stages": [
+        "石子怪",
+        "石像怪",
+        "石像恶魔"
+      ],
+      "evoLevels": [
+        10,
+        20
+      ]
+    },
+    {
+      "lineId": "water_fairy",
+      "role": "Healer",
+      "stages": [
+        "沃特种子",
+        "沃特宝",
+        "沃特花仙"
+      ],
+      "evoLevels": [
+        10,
+        20
+      ],
+      "healHpThreshold": 0.65
+    },
+    {
+      "lineId": "frost_core",
+      "role": "IceHybrid",
+      "stages": [
+        "寒宝",
+        "寒体",
+        "极冰领主"
+      ],
+      "evoLevels": [
+        10,
+        25
+      ]
+    },
+    {
+      "lineId": "moon_fire",
+      "role": "BurnRanged",
+      "stages": [
+        "玉兔幼灵",
+        "月火兔",
+        "炽月天兔"
+      ],
+      "evoLevels": [
+        10,
+        25
+      ]
+    },
+    {
+      "lineId": "sand_storm",
+      "role": "MeleeBurst",
+      "stages": [
+        "沙克幼崽",
+        "沙克战士",
+        "沙克战神"
+      ],
+      "evoLevels": [
+        10,
+        25
+      ]
+    }
+  ]
+}

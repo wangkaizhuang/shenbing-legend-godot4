@@ -1,0 +1,68 @@
+name: Build Windows Desktop (.exe)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.3-stable"
+  GODOT_TEMPLATE_DIR: "4.3.stable.mono"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run Core.Simulation xUnit Regression Tests
+        run: dotnet test tests/Core.Simulation.Tests/Core.Simulation.Tests.csproj --configuration Release
+
+      - name: Download Godot 4.3 (.NET) & Export Templates
+        shell: pwsh
+        run: |
+          $ver = $env:GODOT_VERSION
+          $godotZip = "Godot_v${ver}_mono_win64.zip"
+          $tplFile = "Godot_v${ver}_mono_export_templates.tpz"
+          $baseUrl = "https://github.com/godotengine/godot/releases/download/${ver}"
+
+          Invoke-WebRequest -Uri "${baseUrl}/${godotZip}" -OutFile $godotZip
+          Expand-Archive -Path $godotZip -DestinationPath "godot_bin" -Force
+
+          Invoke-WebRequest -Uri "${baseUrl}/${tplFile}" -OutFile $tplFile
+          $tplDest = Join-Path $env:APPDATA "Godot\export_templates\$env:GODOT_TEMPLATE_DIR"
+          New-Item -ItemType Directory -Force -Path $tplDest | Out-Null
+          Expand-Archive -Path $tplFile -DestinationPath "tpl_tmp" -Force
+          Copy-Item -Path "tpl_tmp/templates/*" -Destination $tplDest -Recurse -Force
+
+      - name: Export Windows Release (.exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "build\win" | Out-Null
+          $godotExe = (Get-ChildItem -Path "godot_bin" -Recurse -Filter "*_console.exe" | Select-Object -First 1).FullName
+          if (-not $godotExe) {
+            $godotExe = (Get-ChildItem -Path "godot_bin" -Recurse -Filter "Godot_v*.exe" | Select-Object -First 1).FullName
+          }
+          Write-Host "Using Godot binary: $godotExe"
+          & $godotExe --headless --path . --export-release "Windows Desktop" "build/win/ShenbingLegend.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Windows Zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build\win\*" -DestinationPath "ShenbingLegend_Windows_x64.zip" -Force
+
+      - name: Upload Windows Executable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShenbingLegend_Windows_x64
+          path: ShenbingLegend_Windows_x64.zip
+          retention-days: 30

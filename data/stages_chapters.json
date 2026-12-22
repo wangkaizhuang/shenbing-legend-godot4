@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 2,
+  "chapters": [
+    {
+      "id": 0,
+      "name": "原色村",
+      "isSafeTown": true,
+      "boss": null
+    },
+    {
+      "id": 1,
+      "name": "原色广场",
+      "recLv": 1,
+      "boss": "蘑菇王",
+      "fragmentId": 1
+    },
+    {
+      "id": 2,
+      "name": "原色树林",
+      "recLv": 7,
+      "boss": "壮壮兔",
+      "fragmentId": 2
+    },
+    {
+      "id": 3,
+      "name": "雾霭森林",
+      "recLv": 13,
+      "boss": "树妖王",
+      "fragmentId": 3
+    },
+    {
+      "id": 4,
+      "name": "通天藤林",
+      "recLv": 19,
+      "boss": "腹地红眼蛇",
+      "fragmentId": 4
+    },
+    {
+      "id": 5,
+      "name": "枯藤沼泽",
+      "recLv": 25,
+      "boss": "猴精壮壮",
+      "fragmentId": 5
+    },
+    {
+      "id": 6,
+      "name": "岩石丘陵",
+      "recLv": 33,
+      "boss": "远古石怪王",
+      "fragmentId": 6
+    },
+    {
+      "id": 7,
+      "name": "图腾山丘",
+      "recLv": 41,
+      "boss": "黑暗刺客",
+      "fragmentId": 7
+    },
+    {
+      "id": 8,
+      "name": "隐藏神殿",
+      "recLv": 50,
+      "boss": "冒险王试炼幻影",
+      "requiresAllFragments": true
+    }
+  ]
+}

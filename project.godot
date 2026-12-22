@@ -1,0 +1,22 @@
+; Engine configuration file.
+; Godot 4.3+ (.NET 8 C#) - Shenbing Legend Desktop Client (SDD v2.0)
+
+config_version=5
+
+[application]
+config/name="神兵物语 · Godot 4 桌面客户端"
+run/main_scene="res://scenes/MainGame.tscn"
+config/features=PackedStringArray("4.3", "C#", "Forward Plus")
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[dotnet]
+project/assembly_name="ShenbingLegend"
+
+[physics]
+common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=4

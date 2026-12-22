@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 2,
+  "weapons": [
+    {
+      "id": "wp_short_sword_lv10",
+      "name": "疾风短剑",
+      "handType": "OneHand",
+      "category": "Sword",
+      "classRestriction": [
+        "Swordsman"
+      ],
+      "levelReq": 10,
+      "atk": 22,
+      "mag": 0,
+      "def": 2,
+      "crit": 0.08,
+      "attackSpeed": 1.18,
+      "setId": "set_forest_lv10"
+    },
+    {
+      "id": "wp_steel_shield_lv10",
+      "name": "精钢圆盾",
+      "handType": "OneHand",
+      "category": "Shield",
+      "classRestriction": [
+        "Swordsman",
+        "Mage"
+      ],
+      "levelReq": 10,
+      "atk": 6,
+      "mag": 0,
+      "def": 16,
+      "crit": 0.02,
+      "attackSpeed": 1.0,
+      "blockChance": 0.35
+    },
+    {
+      "id": "wp_dragon_gs_lv20",
+      "name": "斩龙巨剑",
+      "handType": "TwoHand",
+      "category": "Greatsword",
+      "classRestriction": [
+        "Swordsman"
+      ],
+      "levelReq": 20,
+      "atk": 56,
+      "mag": 6,
+      "def": 6,
+      "crit": 0.14,
+      "attackSpeed": 0.78,
+      "setId": "set_mithril_lv20"
+    },
+    {
+      "id": "wp_flame_wand_lv10",
+      "name": "烈焰短杖",
+      "handType": "OneHand",
+      "category": "Wand",
+      "classRestriction": [
+        "Mage"
+      ],
+      "levelReq": 10,
+      "atk": 6,
+      "mag": 24,
+      "def": 0,
+      "crit": 0.1,
+      "attackSpeed": 1.2
+    },
+    {
+      "id": "wp_frost_tome_lv10",
+      "name": "寒冰魔典",
+      "handType": "OneHand",
+      "category": "Tome",
+      "classRestriction": [
+        "Mage"
+      ],
+      "levelReq": 10,
+      "atk": 4,
+      "mag": 20,
+      "def": 6,
+      "crit": 0.1,
+      "attackSpeed": 1.15
+    },
+    {
+      "id": "wp_void_staff_lv20",
+      "name": "虚空大法杖",
+      "handType": "TwoHand",
+      "category": "Staff",
+      "classRestriction": [
+        "Mage"
+      ],
+      "levelReq": 20,
+      "atk": 14,
+      "mag": 58,
+      "def": 4,
+      "crit": 0.14,
+      "attackSpeed": 0.85
+    }
+  ]
+}

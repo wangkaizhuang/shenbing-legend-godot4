@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 2,
+  "skills": [
+    {
+      "id": "sk_mage_homing_orbs",
+      "name": "奥术追踪法球",
+      "classId": "Mage",
+      "hotkey": "1",
+      "mpCost": 18,
+      "cooldownTicks": 156,
+      "orbitTicks": 18,
+      "orbitRadiusPx": 42,
+      "scanRadiusPx": 640,
+      "staggerTicks": 3,
+      "turnRateRad": 0.16,
+      "antiOrbitTick": 45,
+      "antiOrbitTurnRateRad": 0.35,
+      "twoHandExtraOrbs": 1,
+      "ranks": [
+        {
+          "lv": 1,
+          "orbs": 3,
+          "magMult": 0.85
+        },
+        {
+          "lv": 3,
+          "orbs": 5,
+          "magMult": 1.05
+        },
+        {
+          "lv": 5,
+          "orbs": 7,
+          "magMult": 1.35
+        }
+      ]
+    },
+    {
+      "id": "sk_swd_whirlwind",
+      "name": "旋风斩",
+      "classId": "Swordsman",
+      "hotkey": "2",
+      "mpCost": 22,
+      "cooldownTicks": 270,
+      "durationTicks": 48,
+      "hitIntervalTicks": 8,
+      "radiusPx": 96
+    }
+  ]
+}
