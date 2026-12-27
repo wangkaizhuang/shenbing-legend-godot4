@@ -1,0 +1,814 @@
+.github/workflows/build-windows.yml
+  h_0f8c934e63848c 1,8-24,43-48,68-81,84,92-99,101-104,106-138,140-145,149-153,155-167
+.gitignore
+  h_0f8c934e63848c 6-7,10
+README.md
+  h_0f8c934e63848c 3,5,7,9-10,14,18-27,29-39,42,46-49
+ShenbingLegend.sln
+  h_0f8c934e63848c 1-19
+assets/audio/bgm_adventure.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_blink.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_block.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_crit.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_earth_shatter.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_forge_fail.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_forge_ok.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_heal.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_heavy_slash.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_hit.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_levelup.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_magic_cast.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_pickup_coin.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_pickup_loot.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_slash.wav.import
+  h_0f8c934e63848c 1-24
+assets/audio/sfx_ui_click.wav.import
+  h_0f8c934e63848c 1-24
+assets/sprites/bg_elemental_castle.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/bg_forest_swamp.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/bg_grassland.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/bg_rock_totem.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_badalu_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_dark_assassin_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_elemental_lord_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_monkey_king_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_mushroom_king.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_mushroom_king_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_red_eye_snake_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_stone_golem_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_strong_rabbit_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/boss_treant_king_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_elemental_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_golem_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_monkey_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_mushroom.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_mushroom_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_rabbit_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_shadow_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_slime.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_slime_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_snake_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/enemy_treant_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_armor.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_armor_cloth.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_armor_light.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_boots.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_boots_cloth.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_cape.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_helmet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_helmet_cloth.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_necklace.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_ring.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/eq_talisman.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_mg_dragon_f3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_mg_dragon_f4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_mg_tiger_f3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_mg_tiger_f4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_sw_dragon_f3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_sw_dragon_f4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_sw_tiger_f3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_sw_tiger_f4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_tail_mg_f3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_tail_mg_f4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_tail_sw_f3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_tail_sw_f4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_wings_dragon_f3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/fusion_wings_dragon_f4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_atk.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_crit.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_critdmg.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_def.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_hpdef.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_mag.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_mp.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/gem_spd.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_mage.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_mage_levitate.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_mage_levitate_mask.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_mage_mask.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_mage_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_swordsman.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_swordsman_levitate.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_swordsman_levitate_mask.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_swordsman_mask.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/hero_swordsman_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_hud_keys.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_hud_map.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_hud_save.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_hud_shop.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_mg_blink.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_mg_earth_spike.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_mg_fire_pillar.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_mg_star_wheel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_atk_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_atk_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_atk_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_hp_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_hp_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_hp_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_hp_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_mp_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_mp_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_mp_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_mp_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_rev_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_rev_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_spd_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_spd_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_spd_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_vamp_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_vamp_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_pot_vamp_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_potion_hp.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_potion_mp.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_sw_earth_shatter.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_sw_heavy_slash.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_sw_thrust.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/icon_sw_whirlwind.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/loot_gold_coin.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_0.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_10.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_11.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_12.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_5.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_6.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_7.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_8.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_9.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_0.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_10.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_11.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_12.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_5.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_6.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_7.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_8.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_landmark_glow_9.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_0.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_10.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_11.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_5.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_6.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_7.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_8.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_puzzle_9.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_0.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_10.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_11.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_5.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_6.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_7.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_8.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/map_shard_9.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/mat_crystal_high.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/mat_crystal_low.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/mat_crystal_mid.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/mat_lucky_gem.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/pd_helmet_knight.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/pd_helmet_t1_iron.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/pd_helmet_t2_green.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/pd_helmet_t3_horned.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/pd_helmet_t4_crown.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/prop_blacksmith_npc.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/prop_keeper_npc.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_1_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_2_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_dragon_4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_1_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_2_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_3_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_moon_4_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_purple_moon.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_1_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_2_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_3_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_4_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_stone_golem.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_1_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_2_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_3_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_tiger_4_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_1_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_2_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_3.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_3_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_4_hurt.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/spirit_water_fairy.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_ground_castle.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_ground_forest.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_ground_grass.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_ground_rock.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_plat_castle.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_plat_forest.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_plat_grass.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/tile_plat_rock.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_bag_panel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_bag_tab_active.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_bar_gloss.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_btn_settings_medallion.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_context_menu.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_dark_wood_plaque.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_dual_action_dock.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_forge_panel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_hud_boss_panel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_hud_pet_panel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_hud_player_panel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_item_dock_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_item_dock_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_map_close_ruby.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_map_difficulty_clasp.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_map_utility_clasp.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_minimap_scroll.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_modal_frame.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_parchment_card.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_ribbon_banner.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_settings_panel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_shop_panel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_skill_dock.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_skill_dock_4.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_skill_dock_6.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_slot_cell.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_slot_lock.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_title_screen.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_tooltip_frame.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_wave_go_arrow.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_wood_btn_crimson.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_wood_btn_dark.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_wood_btn_disabled.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_wood_btn_gold.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_world_map_bg.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/ui_world_map_scroll.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_blink.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_dragon_head_rush.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_earth_shatter.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_earth_shatter_solid.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_earth_spike.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fire_pillar.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_feather_gold_back.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_feather_gold_front.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_feather_ice_front.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_frost_slash.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_frost_wheel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_pillar_fire_back.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_pillar_fire_front.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_pillar_ice_back.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_pillar_ice_front.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_puff_fire_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_puff_ice_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_puff_ice_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_ring_fire.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_ring_ice.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_starburst_gold.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_starburst_ice.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_wisp_gold.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_fusion_wisp_ice.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_god_eclipse_siph.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_god_holy_wave.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_god_shadow_rend.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_god_star_burst.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_heavy_slash.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_heavy_slash_solid.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_hit_impact_solid.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_dragon_breath.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_dragon_tornado.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_hurt_emote_sheet.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_moon_dew.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_moon_prism.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_moon_ring.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_moon_spear.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_stone_fan.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_stone_fist.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_stone_quake.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_stone_roll.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_tiger_claw.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_tiger_roar.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_tiger_wheel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_water_lotus.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_water_shield.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pet_water_sprout.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_arrow.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_blunt_hit.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_boulder.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_boulder_rock.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_collect_burst.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_dragon_flame.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_eclipse_siph.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_fireball.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_ground_slam.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_hit_spark.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_holy_wave.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_ice_crystal.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_meteor.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_phoenix_nova.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_poison_cloud.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_poof.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_quake.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_resurrection.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_rune_circle.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_shadow_disc.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_shadow_rend.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_spore_burst.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_star_burst.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_stun_stars.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_void_orb.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pfx_water_ripples.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_portal.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pot_drink_bloom.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pot_wind_puff_1.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_pot_wind_puff_2.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_star_orb_solid.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_star_wheel.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_thrust.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_thrust_lance_solid.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_whirl_tornado_solid.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/vfx_whirlwind.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_axe.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_banner.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_dagger.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_dragon_staff.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_dual_blades.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_greatsword.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_greatsword_legend.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_orb_focus.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_scythe.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_shield.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_staff.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_staff_legend.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_sword.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_sword_epic.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_tome.png.import
+  h_0f8c934e63848c 1-34
+assets/sprites/wp_wand.png.import
+  h_0f8c934e63848c 1-34
+data/skills.json
+  h_0f8c934e63848c 3,6-60,62,64-103,105,112-116
+data/spirits.json
+  h_0f8c934e63848c 4-11,16-22,26-33,37
+data/stages_chapters.json
+  h_0f8c934e63848c 8-11,18-20,25-26,28-29,34-38,43-47,52-56,61-65,70-74,79-111
+export_presets.cfg
+  h_0f8c934e63848c 8,12-22,30
+project.godot
+  h_0f8c934e63848c 9,23-26
+push_to_github.bat
+  h_0f8c934e63848c 1-214
+release_new_version.bat
+  h_0f8c934e63848c 1-58
+src/Core.Simulation/ClientUpdateService.cs
+  h_0f8c934e63848c 1-1204
+src/Core.Simulation/CombatResolver.cs
+  h_0f8c934e63848c 12,27-28
+src/Core.Simulation/EquipmentCatalog.cs
+  h_0f8c934e63848c 1-704
+src/Core.Simulation/EquipmentService.cs
+  h_0f8c934e63848c 9-25,30,38-40,45,49,71-74
+src/Core.Simulation/ForgeAndEconomyService.cs
+  h_0f8c934e63848c 5-9,14,16-96,98-118,121-125,127-128,131-336,338
+src/Core.Simulation/GameModels.cs
+  h_0f8c934e63848c 4,6-10,14-258,284-285,297,300-302,319,337,351-353,357-372,375-396,405-406,417-419,427,439-442,451-452,455,461-462,464-468,470-471,474-479,483-497,506-507,509-521,533-535,537-555,559-592,597-598,604,610,617-668,676-686,689,692-778,780,783,785-790,792-798,802-865,868-873,876-878,880-899,902-911,913-1066
+src/Core.Simulation/HomingOrbSystem.cs
+  h_0f8c934e63848c 4,9,11,13-14,17,19-36,38-40,42-57,60-75,77-97,101,104-110,116-123,125-139,141-148,150,152,155-157,159-162,167-172,174-175,177-179,181-184,186-187,190,192-194,196-200,202-207,209-223,225-246,250-252
+src/Core.Simulation/SaveManager.cs
+  h_0f8c934e63848c 7-10,12-20,23-24,26-27,37-39,42-43,45-47,53-55,57,64-66,68,73-145,150-162,164-165,167,170-194,197,199,203-205,207-239,242,247
+src/Core.Simulation/SaveMigrator.cs
+  h_0f8c934e63848c 1-567
+src/Core.Simulation/SimulationWorld.cs
+  h_0f8c934e63848c 9-104,110-113,115-116,118,120-122,124,126,128-130,133,135-138,140-146,148-157,159-183,185-196,198-212,215,217-218,220-248,251-265,267-275,277-289,291-302,305,307-312,314-344,346-361,363-444,446-449,451-462,464-465,467-468,470-471,473,475-476,478-485,487-509,511-512,514-537,539-645,647-648,651-656,658-682,684,686-689,691-693,697-716,718-719,721-723,725,728,730-761,763-764,766-8404
+src/Core.Simulation/StatAggregator.cs
+  h_0f8c934e63848c 5-32,35-62,64-67,70,72,74-103,106-125,128,131-132,137-139,142-153,155,159,161-173,175-179,181-202,204-205,208-209,211-215,218-271,273-274,276,278
+src/Presentation.Godot/InputRouter.cs
+  h_0f8c934e63848c 1-4,11-12,16,18,20-39,41-389,393,395-403,407,409-454,456,460,462-470
+src/Presentation.Godot/MainGame.CombatAudit.cs
+  h_0f8c934e63848c 1-815
+src/Presentation.Godot/MainGame.Fusion.cs
+  h_0f8c934e63848c 1-1175
+src/Presentation.Godot/MainGame.GearAudit.cs
+  h_0f8c934e63848c 1-4027
+src/Presentation.Godot/MainGame.PotionUi.cs
+  h_0f8c934e63848c 1-2130
+src/Presentation.Godot/MainGame.ShopAndGear.cs
+  h_0f8c934e63848c 1-1664
+src/Presentation.Godot/MainGame.UpdaterUi.cs
+  h_0f8c934e63848c 1-790
+src/Presentation.Godot/MainGame.cs
+  h_0f8c934e63848c 8-103,105-646,650-823,826-828,830-921,925,927-942,944-954,956-971,973-993,995-1012,1014-1029,1031-1033,1035-2969,2971-12755
+tests/Core.Simulation.Tests/SddAcceptanceTests.cs
+  h_0f8c934e63848c 8-20,45-48,50-55,57,64,68,72,76,91,96,104-161,166,171,175-190,215-5107
+tools/generate_release_manifest.py
+  h_0f8c934e63848c 1-208
+tools/sync_to_github.ps1
+  h_0f8c934e63848c 1-228
+一键自动上传更新到GitHub.bat
+  h_0f8c934e63848c 1-214
+一键自动上传更新到GitHub_Mac或Linux.command
+  h_0f8c934e63848c 1-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "654ebeaf11f5ce3408597ddd9eca86916078d362",
+  "prompts": {},
+  "humans": {
+    "h_0f8c934e63848c": {
+      "author": "Kevin.King <Kevin.King@fanruan.com>"
+    }
+  }
+}
