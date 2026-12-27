@@ -2,87 +2,279 @@ namespace ShenbingLegend.Core.Simulation;
 
 public static class StatAggregator
 {
+    private static ItemInstance? FindInBag(List<ItemInstance> inv, string? uuid)
+    {
+        if (string.IsNullOrEmpty(uuid)) return null;
+        for (int i = 0; i < inv.Count; i++)
+        {
+            var it = inv[i];
+            if (it.Uuid == uuid) return it;
+        }
+        return null;
+    }
+
+    public static Dictionary<string, int> GetActiveSetCounts(PlayerEntity p)
+    {
+        var counts = new Dictionary<string, int>();
+        var lo = p.Loadouts[p.ActiveLoadoutIndex];
+        void Add(string? uuid)
+        {
+            var it = FindInBag(p.Inventory, uuid);
+            if (it?.SetId is { Length: > 0 } sid)
+                counts[sid] = counts.GetValueOrDefault(sid) + 1;
+        }
+        if (lo.IsTwoHanded) Add(lo.TwoHandUuid);
+        else { Add(lo.RightHandUuid); Add(lo.LeftHandUuid); }
+        foreach (var kv in p.EquippedGear)
+            if (kv.Key != EquipSlot.Weapon) Add(kv.Value);
+        return counts;
+    }
+
     public static StatBlock Compute(PlayerEntity p)
     {
-        var s = new StatBlock
-        {
-            MaxHp = (p.Class == PlayerClass.Swordsman ? 220 : 165) + (p.Level - 1) * (p.Class == PlayerClass.Swordsman ? 30 : 18),
-            MaxMp = (p.Class == PlayerClass.Mage ? 170 : 100) + (p.Level - 1) * (p.Class == PlayerClass.Mage ? 26 : 12),
-            Atk = (p.Class == PlayerClass.Swordsman ? 18 : 8) + (p.Level - 1) * 3.5f,
-            Mag = (p.Class == PlayerClass.Mage ? 20 : 6) + (p.Level - 1) * 3.5f,
-            Def = 8 + (p.Level - 1) * 2.0f,
-            MpRegenPerSec = p.Class == PlayerClass.Mage ? 8.0f : 4.5f
-        };
+        var s = new StatBlock();
+        ComputeInto(p, s);
+        return s;
+    }
 
-        var lo = p.Loadouts[p.ActiveLoadoutIndex];
-        var setCounts = new Dictionary<string, int>();
-
-        void CountSet(ItemInstance? item)
+    /// <summary>
+    /// Zero-allocation in-place StatBlock computation used by SimulationWorld and Presentation HUD caching.
+    /// </summary>
+    public static void ComputeInto(PlayerEntity p, StatBlock s)
+    {
+        s.MaxHp = (p.Class == PlayerClass.Swordsman ? 220 : 165) + (p.Level - 1) * (p.Class == PlayerClass.Swordsman ? 30 : 22);
+        s.MaxMp = (p.Class == PlayerClass.Mage ? 108 : 96) + (p.Level - 1) * (p.Class == PlayerClass.Mage ? 22 : 15);
+        s.Atk = (p.Class == PlayerClass.Swordsman ? 11 : 6) + (p.Level - 1) * 2.4f;
+        s.Mag = (p.Class == PlayerClass.Mage ? 12 : 5) + (p.Level - 1) * 2.5f;
+        s.Def = 8 + (p.Level - 1) * 2.0f;
+        s.Acc = 0.0f;
+        s.Eva = 0.02f;
+        s.CritRate = 0.08f;
+        s.CritDmg = 1.75f;
+        s.AttackSpeed = 1.0f;
+        s.MoveSpeed = 1.0f;
+        s.Cdr = 0.0f;
+        s.LifeSteal = 0.0f;
+        s.FlatPen = 0.0f;
+        s.PctPen = 0.0f;
+        s.BlockChance = 0.0f;
+        s.MpRegenPerSec = 2.0f + (p.Level - 1) * 0.28f;
+        if (p.Level > 16)
         {
-            if (item?.SetId is { Length: > 0 } sid)
-                setCounts[sid] = setCounts.GetValueOrDefault(sid) + 1;
+            int masteryLv = p.Level - 16;
+            s.MaxHp += masteryLv * 18f;
+            s.Def += masteryLv * 1.8f;
         }
 
+        var lo = p.Loadouts[p.ActiveLoadoutIndex];
+        int skCnt = 0, bsCnt = 0, bmCnt = 0, fmCnt = 0, bvCnt = 0, otherCnt = 0;
+
+        void CountSetAndGems(ItemInstance? item)
+        {
+            if (item == null) return;
+            if (item.SetId is { Length: > 0 } sid)
+            {
+                switch (sid)
+                {
+                    case "sky_knight": skCnt++; break;
+                    case "blood_shadow": bsCnt++; break;
+                    case "blazing_mage": bmCnt++; break;
+                    case "frost_mystic": fmCnt++; break;
+                    case "beast_sovereign": bvCnt++; break;
+                    default: otherCnt++; break;
+                }
+            }
+            var gems = item.SocketedGems;
+            if (gems != null)
+            {
+                for (int gi = 0; gi < gems.Count; gi++)
+                {
+                    var g = GemCatalog.Get(gems[gi]);
+                    if (g == null) continue;
+                    s.Atk += g.Atk;
+                    s.Mag += g.Mag;
+                    s.CritRate += g.Crit;
+                    s.CritDmg += g.CritDmg;
+                    s.MaxHp += g.Hp;
+                    s.Def += g.Def;
+                    s.MaxMp += g.Mp;
+                    s.MoveSpeed += g.MoveSpeed;
+                }
+            }
+        }
+
+        void AddWeaponStats(ItemInstance w, float mult)
+        {
+            float infuseMult = w.IsGodWeapon ? (1f + ForgeAndEconomyService.GetInfuseStatBonusPct(w.InfuseLevel)) : 1f;
+            s.Atk += w.Atk * mult * infuseMult;
+            s.Mag += w.Mag * mult * infuseMult;
+            s.Def += w.Def * infuseMult;
+            s.CritRate += w.Crit;
+            s.LifeSteal += w.LifeSteal;
+            s.BlockChance += w.BlockChance;
+            s.MaxHp += w.BonusHp * infuseMult;
+            s.MaxMp += w.BonusMp * infuseMult;
+            s.MoveSpeed += w.MoveSpeedBonus;
+            if (w.Category == WeaponCategory.Axe) s.PctPen += 0.22f;
+            else if (w.Category == WeaponCategory.Scythe) s.PctPen += 0.15f;
+            else if (w.Category == WeaponCategory.Greatsword) s.PctPen += 0.08f;
+            else if (w.Category == WeaponCategory.Dagger) s.FlatPen += 12f;
+            CountSetAndGems(w);
+        }
+
+        bool hasMpFocus = false;
         if (lo.IsTwoHanded)
         {
-            var w = p.Inventory.FirstOrDefault(x => x.Uuid == lo.TwoHandUuid);
+            var w = FindInBag(p.Inventory, lo.TwoHandUuid);
             if (w != null)
             {
-                s.Atk += w.Atk; s.Mag += w.Mag; s.Def += w.Def;
-                s.CritRate += w.Crit; s.AttackSpeed = w.AttackSpeed;
-                s.LifeSteal += w.LifeSteal;
-                CountSet(w);
+                AddWeaponStats(w, 1.0f);
+                s.AttackSpeed = w.AttackSpeed;
             }
         }
         else
         {
-            var rw = p.Inventory.FirstOrDefault(x => x.Uuid == lo.RightHandUuid);
-            var lw = p.Inventory.FirstOrDefault(x => x.Uuid == lo.LeftHandUuid);
-            if (rw != null)
-            {
-                s.Atk += rw.Atk; s.Mag += rw.Mag; s.Def += rw.Def;
-                s.CritRate += rw.Crit; s.LifeSteal += rw.LifeSteal;
-                CountSet(rw);
-            }
+            var rw = FindInBag(p.Inventory, lo.RightHandUuid);
+            var lw = FindInBag(p.Inventory, lo.LeftHandUuid);
+            if (rw != null) AddWeaponStats(rw, 1.0f);
             if (lw != null)
             {
-                // Off-hand contributes 0.85x offensive stats per SDD Ch4.1
-                s.Atk += lw.Atk * 0.85f; s.Mag += lw.Mag * 0.85f; s.Def += lw.Def;
-                s.CritRate += lw.Crit * 0.75f; s.BlockChance += lw.BlockChance;
-                s.LifeSteal += lw.LifeSteal;
-                if (lw.Category == WeaponCategory.Tome) { s.MaxMp *= 1.12f; s.Cdr += 0.08f; }
-                CountSet(lw);
+                AddWeaponStats(lw, 0.68f);
+                if (lw.Category is WeaponCategory.Tome or WeaponCategory.OrbFocus)
+                {
+                    s.Cdr += 0.08f;
+                    s.MpRegenPerSec += 2.0f + Math.Max(0, EquipmentCatalog.GetRarityRank(lw.Rarity) - 2) * 0.90f;
+                    hasMpFocus = true;
+                }
+                if (lw.Category == WeaponCategory.Banner)
+                {
+                    s.CritRate += 0.04f;
+                    s.MoveSpeed += 0.05f;
+                }
             }
-            if (rw != null && lw != null) s.AttackSpeed = ((rw.AttackSpeed + lw.AttackSpeed) * 0.5f) * 1.12f;
-            else if (rw != null) s.AttackSpeed = rw.AttackSpeed;
+            if (rw != null) s.AttackSpeed = rw.AttackSpeed;
             else if (lw != null) s.AttackSpeed = lw.AttackSpeed;
         }
 
-        foreach (var kv in setCounts)
+        foreach (var kv in p.EquippedGear)
         {
-            if (kv.Value >= 2) { s.Atk *= 1.08f; s.Mag *= 1.08f; }
-            if (kv.Value >= 4) { s.CritRate += 0.10f; s.Def *= 1.15f; }
+            if (kv.Key == EquipSlot.Weapon || string.IsNullOrEmpty(kv.Value)) continue;
+            var gear = FindInBag(p.Inventory, kv.Value);
+            if (gear == null) continue;
+            s.MaxHp += gear.BonusHp;
+            s.MaxMp += gear.BonusMp;
+            s.Atk += gear.Atk;
+            s.Mag += gear.Mag;
+            s.Def += gear.Def;
+            s.CritRate += gear.Crit;
+            s.BlockChance += gear.BlockChance;
+            s.MoveSpeed += gear.MoveSpeedBonus;
+            s.LifeSteal += gear.LifeSteal;
+            CountSetAndGems(gear);
+        }
+        if (hasMpFocus) s.MaxMp *= 1.12f;
+
+        // 5 大流派套装 2件 / 4件 精确加成（零堆分配）
+        if (skCnt >= 2) { s.BlockChance += 0.10f; s.MaxHp += 120f; }
+        if (skCnt >= 4) { s.Def *= 1.22f; }
+
+        if (bsCnt >= 2) { s.AttackSpeed *= 1.12f; s.CritRate += 0.08f; }
+        if (bsCnt >= 4) { s.LifeSteal += 0.06f; s.CritDmg += 0.25f; }
+
+        if (bmCnt >= 2) { s.Mag *= 1.14f; s.CritRate += 0.06f; }
+        if (bmCnt >= 4) { s.Mag *= 1.18f; }
+
+        if (fmCnt >= 2) { s.MpRegenPerSec += 3.5f; s.Cdr += 0.10f; }
+        if (fmCnt >= 4) { s.MaxMp *= 1.18f; s.Mag *= 1.12f; }
+
+        if (bvCnt >= 2) { s.MoveSpeed += 0.10f; s.Atk *= 1.10f; s.Mag *= 1.10f; }
+        if (bvCnt >= 4) { s.CritRate += 0.08f; s.MpRegenPerSec += 2.5f; }
+
+        if (otherCnt >= 2) { s.Atk *= 1.08f; s.Mag *= 1.08f; }
+        if (otherCnt >= 4) { s.CritRate += 0.10f; s.Def *= 1.15f; }
+
+        if (p.Level > 16)
+        {
+            float masteryPow = 1f + (p.Level - 16) * 0.015f;
+            s.Atk *= masteryPow;
+            s.Mag *= masteryPow;
+        }
+        if (p.CodexUnlockedCount > 0)
+        {
+            s.Atk += p.CodexUnlockedCount * CodexCatalog.AtkPerEntry;
+            s.Mag += p.CodexUnlockedCount * CodexCatalog.MagPerEntry;
         }
 
-        foreach (var sp in p.ActiveSpirits)
+        var activeSp = p.ActiveSpirit;
+        if (activeSp != null && activeSp.DownedTicks <= 0)
         {
-            if (sp.DownedTicks > 0) continue;
-            s.CritRate += sp.AuraCritBonus;
-            s.Atk *= (1f + sp.AuraPowerPct);
-            s.Mag *= (1f + sp.AuraPowerPct);
-            s.MpRegenPerSec += sp.AuraMpRegen;
+            float starMult = 1f + Math.Clamp(activeSp.StarLevel, 0, 3) * 0.12f;
+            s.CritRate += activeSp.AuraCritBonus * starMult;
+            s.Atk *= (1f + activeSp.AuraPowerPct * starMult);
+            s.Mag *= (1f + activeSp.AuraPowerPct * starMult);
+            s.MpRegenPerSec += activeSp.AuraMpRegen * starMult;
         }
 
-        if (p.Statuses.Any(st => st.Type == StatusType.Berserk))
+        // Royal Pet Armor Fusion (灵宠化铠) 20.0s Combat Empowerment (Form 3 vs Form 4)
+        if (p.IsPetFusionBusy)
         {
-            s.Atk *= 1.35f; s.AttackSpeed *= 1.25f; s.CritRate += 0.12f;
+            bool f4 = p.FusionEvoForm >= 4;
+            if (p.FusionPetLineId == "frost_dragon")
+            {
+                float powMult = 1f + (f4 ? 0.32f : 0.24f);
+                s.Atk *= powMult;
+                s.Mag *= powMult;
+                s.CritRate += f4 ? 0.12f : 0.09f;
+                s.CritDmg += f4 ? 0.22f : 0.15f;
+                s.AttackSpeed *= 1f + (f4 ? 0.14f : 0.10f);
+                s.Def *= 1f + (f4 ? 0.20f : 0.14f);
+                s.MoveSpeed *= 1f + (f4 ? 0.14f : 0.11f);
+                s.MpRegenPerSec += f4 ? 4.8f : 3.4f;
+            }
+            else if (p.FusionPetLineId == "flame_tiger")
+            {
+                float powMult = 1f + (f4 ? 0.28f : 0.22f);
+                s.Atk *= powMult;
+                s.Mag *= powMult;
+                s.CritRate += f4 ? 0.12f : 0.10f;
+                s.CritDmg += f4 ? 0.25f : 0.20f;
+                s.AttackSpeed *= 1f + (f4 ? 0.16f : 0.12f);
+                s.MoveSpeed *= 1f + (f4 ? 0.18f : 0.15f);
+            }
         }
 
-        // Strict clamping per SDD Ch4.1
-        s.CritRate = Math.Clamp(s.CritRate, 0.05f, 0.80f);
+        bool hasBerserk = false;
+        for (int i = 0; i < p.Statuses.Count; i++)
+        {
+            if (p.Statuses[i].Type == StatusType.Berserk) { hasBerserk = true; break; }
+        }
+        if (hasBerserk)
+        {
+            s.Atk *= 1.28f; s.AttackSpeed *= 1.20f; s.CritRate += 0.10f;
+        }
+
+        // 30-second temporary percentage potion buffs (unified Atk+Mag % and multiplicative MoveSpeed %)
+        if (p.BuffPowerTicks > 0 && p.BuffPowerPct > 0f)
+        {
+            float pMult = 1f + p.BuffPowerPct;
+            s.Atk *= pMult;
+            s.Mag *= pMult;
+        }
+        if (p.BuffSpeedTicks > 0 && p.BuffSpeedPct > 0f)
+        {
+            s.MoveSpeed *= (1f + p.BuffSpeedPct);
+        }
+
+        if (s.CritRate > 0.85f)
+            s.CritDmg += (s.CritRate - 0.85f) * 0.75f;
+        s.CritRate = Math.Clamp(s.CritRate, 0.05f, 0.85f);
+        s.CritDmg = Math.Clamp(s.CritDmg, 1.25f, 3.25f);
         s.Eva = Math.Clamp(s.Eva, 0.0f, 0.50f);
+        s.BlockChance = Math.Clamp(s.BlockChance, 0.0f, 0.65f);
+        s.LifeSteal = Math.Clamp(s.LifeSteal, 0.0f, 0.30f);
         s.AttackSpeed = Math.Clamp(s.AttackSpeed, 0.50f, 2.20f);
+        s.MoveSpeed = Math.Clamp(s.MoveSpeed, 0.70f, 1.80f);
         s.Cdr = Math.Clamp(s.Cdr, 0.0f, 0.45f);
-        return s;
+        s.PctPen = Math.Clamp(s.PctPen, 0.0f, 0.45f);
     }
 }

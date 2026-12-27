@@ -1,49 +1,119 @@
 {
   "schemaVersion": 2,
+  "source": "冒险王之神兵传奇 (2011 原版双职业技能配置)",
   "skills": [
     {
-      "id": "sk_mage_homing_orbs",
-      "name": "奥术追踪法球",
+      "id": "sk_swd_heavy_slash",
+      "name": "重斩",
+      "classId": "Swordsman",
+      "slot": 1,
+      "hotkey": "1 / W+J",
+      "mpCost": 16,
+      "cooldownTicks": 150,
+      "atkMult": 2.25,
+      "knockbackX": 8.5,
+      "launchY": -7.5,
+      "description": "向前奋力一击，产生极大伤害，将目标击飞。"
+    },
+    {
+      "id": "sk_swd_whirlwind",
+      "name": "旋风斩",
+      "classId": "Swordsman",
+      "slot": 2,
+      "hotkey": "2 / K+J",
+      "mpCost": 24,
+      "cooldownTicks": 240,
+      "durationTicks": 48,
+      "hitIntervalTicks": 8,
+      "radiusPx": 102,
+      "atkMultPerHit": 0.9,
+      "description": "以原地转动的旋风状态，向左右临近的敌人发动攻击，瞬间对目标实行多次打击。"
+    },
+    {
+      "id": "sk_swd_piercing_thrust",
+      "name": "突刺",
+      "classId": "Swordsman",
+      "slot": 3,
+      "hotkey": "3 / L",
+      "mpCost": 20,
+      "cooldownTicks": 190,
+      "durationTicks": 16,
+      "dashSpeed": 13.5,
+      "atkMult": 1.45,
+      "description": "挺起武器，向前极速穿梭一段距离，所遇敌人都会受到伤害。"
+    },
+    {
+      "id": "sk_swd_earth_shatter",
+      "name": "大地崩坏",
+      "classId": "Swordsman",
+      "slot": 4,
+      "hotkey": "4 / S+L",
+      "mpCost": 34,
+      "cooldownTicks": 330,
+      "radiusPx": 260,
+      "atkMult": 2.85,
+      "launchY": -9.0,
+      "description": "跳起后，蓄力猛烈冲击地面，大范围的区域目标都会受到剧烈伤害。"
+    },
+    {
+      "id": "sk_mage_earth_spike",
+      "name": "地突",
       "classId": "Mage",
+      "slot": 1,
       "hotkey": "1",
-      "mpCost": 18,
-      "cooldownTicks": 156,
-      "orbitTicks": 18,
+      "mpCost": 16,
+      "cooldownTicks": 135,
+      "spikeCount": 4,
+      "magMult": 1.25,
+      "launchY": -7.2,
+      "description": "从前方地面召唤多道尖锐地刺破土而出，对前方敌人造成高额伤害并击飞。"
+    },
+    {
+      "id": "sk_mage_fire_pillar",
+      "name": "豪火柱",
+      "classId": "Mage",
+      "slot": 2,
+      "hotkey": "2 / W+J",
+      "mpCost": 24,
+      "cooldownTicks": 210,
+      "magMult": 1.65,
+      "knockbackX": 9.0,
+      "description": "在角色左右两侧同时释放冲天烈焰火柱，对两侧敌人造成伤害并强力击退。"
+    },
+    {
+      "id": "sk_mage_blink",
+      "name": "闪现",
+      "classId": "Mage",
+      "slot": 3,
+      "hotkey": "3 / L",
+      "mpCost": 14,
+      "cooldownTicks": 160,
+      "distancePx": 230,
+      "invulnTicks": 18,
+      "description": "向面朝方向瞬间闪烁位移一大段距离，躲避围攻并获得短暂无敌。"
+    },
+    {
+      "id": "sk_mage_star_wheel",
+      "name": "星轮",
+      "classId": "Mage",
+      "slot": 4,
+      "hotkey": "4 / S+J",
+      "mpCost": 28,
+      "cooldownTicks": 180,
+      "orbitTicks": 22,
       "orbitRadiusPx": 42,
-      "scanRadiusPx": 640,
+      "scanRadiusPx": 680,
       "staggerTicks": 3,
       "turnRateRad": 0.16,
       "antiOrbitTick": 45,
       "antiOrbitTurnRateRad": 0.35,
       "twoHandExtraOrbs": 1,
       "ranks": [
-        {
-          "lv": 1,
-          "orbs": 3,
-          "magMult": 0.85
-        },
-        {
-          "lv": 3,
-          "orbs": 5,
-          "magMult": 1.05
-        },
-        {
-          "lv": 5,
-          "orbs": 7,
-          "magMult": 1.35
-        }
-      ]
-    },
-    {
-      "id": "sk_swd_whirlwind",
-      "name": "旋风斩",
-      "classId": "Swordsman",
-      "hotkey": "2",
-      "mpCost": 22,
-      "cooldownTicks": 270,
-      "durationTicks": 48,
-      "hitIntervalTicks": 8,
-      "radiusPx": 96
+        { "lv": 1, "orbs": 3, "magMult": 0.95 },
+        { "lv": 3, "orbs": 5, "magMult": 1.15 },
+        { "lv": 5, "orbs": 7, "magMult": 1.40 }
+      ],
+      "description": "召唤多颗环绕自身的旋转星轮，自动锁定视野内敌人并高速追踪轰击。"
     }
   ]
 }

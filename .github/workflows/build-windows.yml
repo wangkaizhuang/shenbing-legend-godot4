@@ -1,10 +1,27 @@
-name: Build Windows Desktop (.exe)
+name: Build & Publish Windows Release (.exe + OTA Auto-Update)
 
 on:
   push:
     branches: [ main, master ]
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：直接发布到 GitHub Releases 的版本标签（例如 v1.0.0 或 v1.1.0；留空则仅编译打包）'
+        required: false
+        default: ''
+      release_notes:
+        description: '可选：显示在游戏内更新弹窗的更新说明（多条用分号 ; 分隔）'
+        required: false
+        default: ''
+      code_hotfix_only:
+        description: '仅修改了 C# 代码/数值/存档迁移（未改动美术音效）时勾选，额外生成 0.4MB 极速代码热更包'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 env:
   GODOT_VERSION: "4.3-stable"
@@ -23,7 +40,12 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Run Core.Simulation xUnit Regression Tests
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run Core.Simulation xUnit Regression Tests (Save Compatibility & OTA Guard)
         run: dotnet test tests/Core.Simulation.Tests/Core.Simulation.Tests.csproj --configuration Release
 
       - name: Download Godot 4.3 (.NET) & Export Templates
@@ -43,26 +65,103 @@ jobs:
           Expand-Archive -Path $tplFile -DestinationPath "tpl_tmp" -Force
           Copy-Item -Path "tpl_tmp/templates/*" -Destination $tplDest -Recurse -Force
 
-      - name: Export Windows Release (.exe)
+      - name: Build Godot C# Solution & Import Project Metadata
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "build\win" | Out-Null
+          dotnet restore ShenbingLegend.csproj
+          dotnet build ShenbingLegend.csproj -c ExportRelease
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $godotExe = (Get-ChildItem -Path "godot_bin" -Recurse -Filter "*_console.exe" | Select-Object -First 1).FullName
           if (-not $godotExe) {
             $godotExe = (Get-ChildItem -Path "godot_bin" -Recurse -Filter "Godot_v*.exe" | Select-Object -First 1).FullName
           }
-          Write-Host "Using Godot binary: $godotExe"
+          Write-Host "Importing project metadata with: $godotExe"
+          & $godotExe --headless --path . --import
+
+      - name: Export Windows Release (.exe) & Verify .NET Runtime Bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "build/win" | Out-Null
+          $godotExe = (Get-ChildItem -Path "godot_bin" -Recurse -Filter "*_console.exe" | Select-Object -First 1).FullName
+          if (-not $godotExe) {
+            $godotExe = (Get-ChildItem -Path "godot_bin" -Recurse -Filter "Godot_v*.exe" | Select-Object -First 1).FullName
+          }
           & $godotExe --headless --path . --export-release "Windows Desktop" "build/win/ShenbingLegend.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package Windows Zip
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "build\win\*" -DestinationPath "ShenbingLegend_Windows_x64.zip" -Force
+          if (-not (Test-Path "build/win/ShenbingLegend.exe")) { throw "Missing ShenbingLegend.exe" }
+          if (-not (Test-Path "build/win/ShenbingLegend.pck")) { throw "Missing ShenbingLegend.pck" }
+          $dll = Get-ChildItem -Path "build/win" -Recurse -Filter "ShenbingLegend.dll" | Select-Object -First 1
+          if (-not $dll) { throw "Missing ShenbingLegend.dll in data_* folder! .NET runtime export failed." }
+          Write-Host "Verified C# assembly at: $($dll.FullName)"
 
-      - name: Upload Windows Executable Artifact
+      - name: Stamp update_config.json & Generate Full + Patch Packages + version_manifest.json
+        id: pkg
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_NOTES: ${{ inputs.release_notes }}
+          INPUT_HOTFIX: ${{ inputs.code_hotfix_only }}
+        run: |
+          $effectiveTag = ""
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -like "v*") {
+            $effectiveTag = $env:GITHUB_REF_NAME
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $effectiveTag = $env:INPUT_TAG.Trim()
+            if (-not $effectiveTag.StartsWith("v")) { $effectiveTag = "v$effectiveTag" }
+          }
+
+          $pyArgs = @(
+            "tools/generate_release_manifest.py",
+            "--repo-root", ".",
+            "--build-dir", "build/win",
+            "--out-dir", "release_dist",
+            "--repo-slug", "$env:GITHUB_REPOSITORY"
+          )
+          if (-not [string]::IsNullOrWhiteSpace($effectiveTag)) {
+            $pyArgs += @("--version", $effectiveTag)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:INPUT_NOTES)) {
+            foreach ($item in ($env:INPUT_NOTES -split "[;；]")) {
+              if (-not [string]::IsNullOrWhiteSpace($item)) {
+                $pyArgs += @("--changelog", $item.Trim())
+              }
+            }
+          } else {
+            $commitSubject = (git log -1 --pretty=%s)
+            if (-not [string]::IsNullOrWhiteSpace($commitSubject)) {
+              $pyArgs += @("--changelog", $commitSubject.Trim())
+            }
+          }
+          if ($env:INPUT_HOTFIX -eq "true") {
+            $pyArgs += "--code-hotfix-only"
+          }
+
+          python @pyArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          "effective_tag=$effectiveTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Upload Build & OTA Manifest Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ShenbingLegend_Windows_x64
-          path: ShenbingLegend_Windows_x64.zip
+          path: |
+            release_dist/ShenbingLegend_Windows_x64.zip
+            release_dist/ShenbingLegend_Patch_*.zip
+            release_dist/ShenbingLegend_CodeHotfix_*.zip
+            release_dist/version_manifest.json
           retention-days: 30
+
+      - name: Publish GitHub Release for In-Game One-Click Auto-Updater
+        if: steps.pkg.outputs.effective_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.effective_tag }}
+          name: 冒险王之神兵传奇 ${{ steps.pkg.outputs.effective_tag }}
+          generate_release_notes: true
+          files: |
+            release_dist/version_manifest.json
+            release_dist/ShenbingLegend_Windows_x64.zip
+            release_dist/ShenbingLegend_Patch_*.zip
+            release_dist/ShenbingLegend_CodeHotfix_*.zip

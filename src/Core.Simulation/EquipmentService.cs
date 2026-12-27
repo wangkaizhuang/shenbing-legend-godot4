@@ -6,16 +6,28 @@ public sealed class EquipmentService
     {
         var item = p.Inventory.FirstOrDefault(x => x.Uuid == itemUuid);
         if (item == null) return (false, "物品不存在");
+        if (item.Slot != EquipSlot.Weapon) return (false, "该装备不是武器，无法放入武器槽");
+
+        if (!EquipmentCatalog.CanClassWear(item, p.Class))
+        {
+            string reqLabel = EquipmentCatalog.GetClassReqLabel(item.ClassReq);
+            return (false, $"职业不符：【{item.Name}】仅限 {reqLabel} 佩戴");
+        }
+        if (p.Level < item.LevelReq)
+            return (false, $"等级不足：需要 Lv.{item.LevelReq} 才能佩戴【{item.Name}】");
+
+        // 严格副手规则：
+        // 1) 副手专精装备（盾牌/魔典/法球/战旗）只能装入副手槽
+        if (item.IsOffHandOnly && !toLeftHand)
+            return (false, $"【{item.Name}】为副手专精装备，请放入副手槽位");
+        // 2) 副手槽位只能放副手专精装备，不可塞入普通主手武器
+        if (toLeftHand && !item.IsOffHandOnly)
+            return (false, $"副手槽位仅可佩戴盾牌、魔典或战旗，无法放入【{item.Name}】");
 
         var lo = p.Loadouts[p.ActiveLoadoutIndex];
         if (item.HandType == HandType.TwoHand)
         {
-            // Count non-equipped bag usage; if switching from dual-wield (2 items) to 2H (1 item), ensure bag capacity
-            int unequippedCount = p.Inventory.Count(x => x.Uuid != lo.RightHandUuid && x.Uuid != lo.LeftHandUuid && x.Uuid != lo.TwoHandUuid);
-            bool bothHandsOccupied = !lo.IsTwoHanded && lo.RightHandUuid != null && lo.LeftHandUuid != null;
-            if (bothHandsOccupied && unequippedCount + 1 > p.MaxBagSlots)
-                return (false, "背包空间不足，请先清理 1 格空间");
-
+            // 双手武器自动锁定副手槽（原副手仍在共享背包中，安全卸下）
             lo.IsTwoHanded = true;
             lo.TwoHandUuid = item.Uuid;
             lo.RightHandUuid = null;
@@ -23,32 +35,18 @@ public sealed class EquipmentService
         }
         else
         {
+            if (toLeftHand && lo.IsTwoHanded)
+                return (false, "当前主手装备了双手武器（双手占），请先更换单手武器再装备副手");
+
             lo.IsTwoHanded = false;
             lo.TwoHandUuid = null;
             if (toLeftHand)
             {
-                // Same-UUID swap guard: never allow duplicate UUID in both hands
-                if (lo.RightHandUuid == item.Uuid)
-                {
-                    lo.RightHandUuid = lo.LeftHandUuid;
-                    lo.LeftHandUuid = item.Uuid;
-                }
-                else
-                {
-                    lo.LeftHandUuid = item.Uuid;
-                }
+                lo.LeftHandUuid = item.Uuid;
             }
             else
             {
-                if (lo.LeftHandUuid == item.Uuid)
-                {
-                    lo.LeftHandUuid = lo.RightHandUuid;
-                    lo.RightHandUuid = item.Uuid;
-                }
-                else
-                {
-                    lo.RightHandUuid = item.Uuid;
-                }
+                lo.RightHandUuid = item.Uuid;
             }
         }
 
@@ -70,9 +68,10 @@ public sealed class EquipmentService
 
     private static void ClampVitalsAfterStatChange(PlayerEntity p)
     {
-        var st = StatAggregator.Compute(p);
-        p.MaxHp = st.MaxHp;
-        p.MaxMp = st.MaxMp;
+        p.CachedStatsTick = -1;
+        StatAggregator.ComputeInto(p, p.CachedStats);
+        p.MaxHp = p.CachedStats.MaxHp;
+        p.MaxMp = p.CachedStats.MaxMp;
         p.Hp = Math.Clamp(p.Hp, p.Hp > 0 ? 1f : 0f, p.MaxHp);
         p.Mp = Math.Clamp(p.Mp, 0f, p.MaxMp);
     }

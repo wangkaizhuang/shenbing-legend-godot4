@@ -6,7 +6,7 @@ config_version=5
 [application]
 config/name="神兵物语 · Godot 4 桌面客户端"
 run/main_scene="res://scenes/MainGame.tscn"
-config/features=PackedStringArray("4.3", "C#", "Forward Plus")
+config/features=PackedStringArray("4.3", "C#", "GL Compatibility")
 
 [display]
 window/size/viewport_width=1280
@@ -20,3 +20,7 @@ project/assembly_name="ShenbingLegend"
 [physics]
 common/physics_ticks_per_second=60
 common/max_physics_steps_per_frame=4
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

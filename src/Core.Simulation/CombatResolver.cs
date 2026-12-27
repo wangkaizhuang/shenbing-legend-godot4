@@ -9,6 +9,7 @@ public sealed class CombatResolver
 
     /// <summary>
     /// Exact 8-step combat pipeline per SDD Ch4.1.
+    /// Base accuracy is 1.00 (eliminating arbitrary 5% whiffs against 0-Eva mobs while preserving Eva dodge).
     /// </summary>
     public DamageResult ResolveHit(
         StatBlock attacker,
@@ -23,8 +24,8 @@ public sealed class CombatResolver
         float attackerMaxHp)
     {
         // Step 2: Hit check
-        float hitChance = Math.Clamp(0.95f + attacker.Acc - defender.Eva, 0.25f, 1.0f);
-        if (!_rng.Chance(hitChance))
+        float hitChance = Math.Clamp(1.00f + attacker.Acc - defender.Eva, 0.25f, 1.0f);
+        if (hitChance < 1.0f && !_rng.Chance(hitChance))
             return new DamageResult(true, false, false, 0, 0, 0);
 
         // Step 3: Base damage * skillMult * variance * element

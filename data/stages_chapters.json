@@ -5,63 +5,110 @@
       "id": 0,
       "name": "原色村",
       "isSafeTown": true,
-      "boss": null
+      "recLv": 1,
+      "boss": null,
+      "mobs": [],
+      "dropNote": "安全主城（铁匠铺 / 共享背包 / 传送门）"
     },
     {
       "id": 1,
       "name": "原色广场",
       "recLv": 1,
       "boss": "蘑菇王",
+      "bossSkill": "远程孢子球 + 重压跳砸",
+      "mobs": ["绿史莱姆", "橙蘑菇"],
+      "spiritSpawn": true,
       "fragmentId": 1
     },
     {
       "id": 2,
-      "name": "原色树林",
-      "recLv": 7,
+      "name": "原色村的树林",
+      "recLv": 4,
       "boss": "壮壮兔",
+      "bossSkill": "高频跳跃 + 萝卜飞弹",
+      "mobs": ["森林史莱姆", "跳跳兔", "粉帽蘑菇"],
       "fragmentId": 2
     },
     {
       "id": 3,
-      "name": "雾霭森林",
-      "recLv": 13,
-      "boss": "树妖王",
+      "name": "茂密林宇",
+      "recLv": 7,
+      "boss": null,
+      "bossSkill": "无BOSS（高密野怪刷装图）",
+      "mobs": ["林间蘑菇", "绿林史莱姆", "暴躁野兔"],
       "fragmentId": 3
     },
     {
       "id": 4,
-      "name": "通天藤林",
-      "recLv": 19,
-      "boss": "腹地红眼蛇",
+      "name": "吧嗒路",
+      "recLv": 10,
+      "boss": "吧嗒路",
+      "bossSkill": "举杖引导回血（攻击可打断）+ 光弹",
+      "mobs": ["吧嗒小怪", "林间蘑菇", "蓝史莱姆"],
       "fragmentId": 4
     },
     {
       "id": 5,
-      "name": "枯藤沼泽",
-      "recLv": 25,
-      "boss": "猴精壮壮",
+      "name": "雾霭森林",
+      "recLv": 13,
+      "boss": "树妖王",
+      "bossSkill": "高攻重击 + 追踪黑气团",
+      "mobs": ["迷雾史莱姆", "红帽蘑菇", "树精卫兵"],
       "fragmentId": 5
     },
     {
       "id": 6,
-      "name": "岩石丘陵",
-      "recLv": 33,
-      "boss": "远古石怪王",
+      "name": "通天藤林",
+      "recLv": 16,
+      "boss": "腹地红眼蛇",
+      "bossSkill": "连续大范围滞留毒气团",
+      "mobs": ["毒藤史莱姆", "藤蔓花妖", "红眼小蛇"],
       "fragmentId": 6
     },
     {
       "id": 7,
-      "name": "图腾山丘",
-      "recLv": 41,
-      "boss": "黑暗刺客",
+      "name": "枯藤沼泽",
+      "recLv": 19,
+      "boss": "猴精壮壮",
+      "bossSkill": "暴走高速冲撞 + 狂暴跳砸连击",
+      "mobs": ["沼泽泥怪", "毒蘑菇", "顽皮猴兵"],
       "fragmentId": 7
     },
     {
       "id": 8,
-      "name": "隐藏神殿",
-      "recLv": 50,
-      "boss": "冒险王试炼幻影",
-      "requiresAllFragments": true
+      "name": "藤梯沼泽",
+      "recLv": 22,
+      "boss": null,
+      "bossSkill": "无BOSS（多层藤梯刷装图）",
+      "mobs": ["沼泽泥怪", "藤蔓花妖", "顽皮猴兵"],
+      "fragmentId": 8
+    },
+    {
+      "id": 9,
+      "name": "岩石丘陵",
+      "recLv": 25,
+      "boss": "石怪",
+      "bossSkill": "霸体震地波 + 高空落石预警",
+      "mobs": ["小石怪", "岩甲史莱姆", "熔岩蘑菇"],
+      "fragmentId": 9
+    },
+    {
+      "id": 10,
+      "name": "图腾山丘",
+      "recLv": 28,
+      "boss": "黑暗刺客",
+      "bossSkill": "追踪瞬步背刺 + 追踪暗影飞镖",
+      "mobs": ["暗影斥候", "图腾守卫", "岩石魔像"],
+      "fragmentId": 10
+    },
+    {
+      "id": 11,
+      "name": "元素城堡",
+      "recLv": 32,
+      "boss": "元素领主",
+      "bossSkill": "冰冻弹 + 火柱陨石 + 追踪暗影雷球",
+      "mobs": ["冰霜元素", "烈焰元素", "暗影守卫"],
+      "fragmentId": 11
     }
   ]
 }

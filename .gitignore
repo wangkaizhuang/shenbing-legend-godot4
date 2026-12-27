@@ -3,6 +3,9 @@
 bin/
 obj/
 build/
+release_dist/
+verify_*/
 *.user
 *.suo
+*.tmp
 .DS_Store
