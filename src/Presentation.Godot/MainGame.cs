@@ -1105,18 +1105,10 @@ public partial class MainGame : Node2D
             _slotNewerVersion[_activeSaveSlot - 1] = false;
             _slotRecovered[_activeSaveSlot - 1] = false;
             _hasLocalSave = true;
-            if (!silent)
+            if (!silent && !isAuto)
             {
-                if (!isAuto) PlaySfx("pickup_loot", 0f, -4f, 0);
-                string tag = isAuto ? $"自动保存至【存档{_activeSaveSlot}】" : $"已保存至【存档{_activeSaveSlot}】";
-                ShowToast($"{tag} · 金币 {_world.SharedGold}G", new Color("#4ade80"));
-            }
-            else if (_toastTicks <= 0 && (_world.IsSafeTown || _world.StageCleared || _mode != ScreenMode.Playing))
-            {
-                _toastText = $"已自动保存 · 存档 {_activeSaveSlot}";
-                _toastColor = new Color("#86efac");
-                _toastTicks = 75;
-                QueueRedraw();
+                PlaySfx("pickup_loot", 0f, -4f, 0);
+                ShowToast($"已保存至【存档{_activeSaveSlot}】 · 金币 {_world.SharedGold}G", new Color("#4ade80"));
             }
         }
         catch
@@ -1135,7 +1127,7 @@ public partial class MainGame : Node2D
             ShowToast("当前10个存档槽均已满，请先清空一个旧档位以启用自动存档", new Color("#fde047"));
             return;
         }
-        SaveGameToSlot(_activeSaveSlot, isAuto, silent: false);
+        SaveGameToSlot(_activeSaveSlot, isAuto, silent: isAuto);
     }
 
     private bool IsInActiveWildCombat =>
