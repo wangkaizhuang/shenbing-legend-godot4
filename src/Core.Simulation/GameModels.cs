@@ -1,11 +1,11 @@
 namespace ShenbingLegend.Core.Simulation;
 
-public enum PlayerClass { Swordsman, Mage }
+public enum PlayerClass { Swordsman, Mage, Archer }
 public enum EquipSlot { Weapon, Helmet, Armor, Cape, Boots, Ring, Necklace, Talisman }
 public enum HandType { OneHand, TwoHand }
 public enum ArmorClass { None, Heavy, Light, Cloth }
-public enum ClassRequirement { Any, SwordsmanOnly, MageOnly }
-public enum WeaponCategory { Sword, Dagger, Shield, Greatsword, Axe, Wand, Tome, OrbFocus, Staff, DualBlades, Scythe, Banner }
+public enum ClassRequirement { Any, SwordsmanOnly, MageOnly, ArcherOnly }
+public enum WeaponCategory { Sword, Dagger, Shield, Greatsword, Axe, Wand, Tome, OrbFocus, Staff, DualBlades, Scythe, Banner, Bow, Arrow }
 public enum Rarity { Common = 0, Rare = 1, Epic = 2, Legend = 3, Mythic = 4, Uncommon = 5 }
 public enum LootKind { Gold, Equipment, HpPotion, MpPotion, LuckyGem, LowCrystal, MidCrystal, HighCrystal, SocketGem }
 public enum HfState { Idle, Run, DashRun, Jump, DoubleJump, Fall, ClimbLadder, Attack, SkillCast, Hitstun, Knockdown, Dead }
@@ -121,7 +121,23 @@ public sealed record PetSpec(
 
 public static class PetCatalog
 {
-    public const int BasicAttackCooldownTicks = 180; // 全宠物统一 3.0s 普通攻击间隔（仅金币圈内有怪时计时）
+    public const int BasicAttackCooldownTicks = 180; // 全宠物统一 3.0s 基准普通攻击周期（仅金币圈内有怪时计时，实际每次在固定时间窗内随机时间点触发）
+    public const float BasicAttackWindowJitterRatio = 0.20f; // 普攻固定时间窗随机偏移比例 (±20%: 3.0s 基准窗内 [2.40s..3.60s] 随机点出击)
+    public const float SkillWindowJitterRatio = 0.15f;       // 技能固定时间窗随机偏移比例 (±15%: 在每个基准技能时间段内随机时间点释放)
+
+    public static (int Nominal, int MinFirstWindow, int MaxFirstWindow, int HalfWindow) GetBasicCooldownWindow(float cdMult = 1f)
+    {
+        int nominal = Math.Max(90, (int)MathF.Round(BasicAttackCooldownTicks * cdMult));
+        int half = Math.Max(10, (int)MathF.Round(nominal * BasicAttackWindowJitterRatio));
+        return (nominal, Math.Max(66, nominal - half), nominal + half, half);
+    }
+
+    public static (int Nominal, int MinFirstWindow, int MaxFirstWindow, int HalfWindow) GetSkillCooldownWindow(string? lineId, int evolutionForm, float cdMult = 1f)
+    {
+        int nominal = Math.Max(120, (int)MathF.Round(GetSkillCooldownTicks(lineId, evolutionForm) * cdMult));
+        int half = Math.Max(12, (int)MathF.Round(nominal * SkillWindowJitterRatio));
+        return (nominal, Math.Max(90, nominal - half), nominal + half, half);
+    }
 
     public static readonly PetSpec[] All =
     {
@@ -253,6 +269,7 @@ public sealed class PoisonCloudHazard
     public int TicksLeft = 240;
     public float Damage = 14f;
     public int ActivationGraceTicks;
+    public int MaxGraceTicks;
     public int DamageCd;
     public Dictionary<int, int> PerPlayerCd = new();
 }
@@ -310,6 +327,10 @@ public sealed class StatBlock
     public float AttackSpeed = 1.0f, MoveSpeed = 1.0f, Cdr = 0.0f;
     public float LifeSteal = 0.0f, FlatPen = 0.0f, PctPen = 0.0f, BlockChance = 0.0f;
     public float MpRegenPerSec = 5.0f;
+    public float BowRangeMult = 1.0f;
+    public int ArrowPierceCount = 0;
+    public bool AirTripleBonusSet = false;
+    public bool PierceRampBonusSet = false;
 }
 
 public sealed class WeaponTemplate
@@ -354,7 +375,18 @@ public sealed class ItemInstance
     public List<string> Affixes { get; set; } = new();
     public List<string> SocketedGems { get; set; } = new();
     public int MaxSockets { get; set; }
-    public int EffectiveMaxSockets => IsOffHandOnly ? 0 : (MaxSockets > 0 ? MaxSockets : GemCatalog.GetDefaultSockets(Rarity));
+    public int WeaponSubKind { get; set; } = 0; // Bow: 0=疾风反曲弓, 1=苍鹰长弓, 2=龙骨战弓; Arrow: 0=破甲重簇箭, 1=锯齿短柄刺箭, 2=鸣镝裂风羽箭
+    public float BowRangeBonus { get; set; } = 0f;
+    public int ArrowPierce { get; set; } = 0;
+    public float BaseAttackSpeed { get; set; } = -1f;
+    public float BaseCrit { get; set; } = -1f;
+    public float BaseBowRangeBonus { get; set; } = -1f;
+    public int BaseArrowPierce { get; set; } = -1;
+    public int EffectiveMaxSockets => Category == WeaponCategory.Bow
+        ? (MaxSockets > 0 ? MaxSockets : (EquipmentCatalog.GetRarityRank(Rarity) >= 3 ? 2 : 1))
+        : (Category == WeaponCategory.Arrow
+            ? (MaxSockets > 0 ? MaxSockets : (EquipmentCatalog.GetRarityRank(Rarity) >= 2 ? 1 : 0))
+            : (IsOffHandOnly ? 0 : (MaxSockets > 0 ? MaxSockets : GemCatalog.GetDefaultSockets(Rarity))));
     public ArmorClass ArmorClass { get; set; } = ArmorClass.None;
     public ClassRequirement ClassReq { get; set; } = ClassRequirement.Any;
     public int LevelReq { get; set; } = 1;
@@ -381,7 +413,7 @@ public sealed class ItemInstance
     /// 盾牌、魔典、法球、战旗属于副手专精装备，仅允许装备在副手槽位。
     /// </summary>
     public bool IsOffHandOnly => Slot == EquipSlot.Weapon &&
-        (Category is WeaponCategory.Shield or WeaponCategory.Tome or WeaponCategory.OrbFocus or WeaponCategory.Banner);
+        (Category is WeaponCategory.Shield or WeaponCategory.Tome or WeaponCategory.OrbFocus or WeaponCategory.Banner or WeaponCategory.Bow);
 
     public bool IsGodWeapon => Slot == EquipSlot.Weapon && Rarity is Rarity.Legend or Rarity.Mythic;
 
@@ -440,6 +472,7 @@ public sealed class HomingOrbEntity
     public int FusionTheme; // 0 = normal, 1 = Frost-Dragon frost wheel, 2 = Flame-Tiger flame wheel
     public int FusionEvoForm;
     public int FusionStarLevel;
+    public float CurveSign;
 }
 
 public sealed class SpiritInstance
@@ -468,6 +501,10 @@ public sealed class SpiritInstance
     public int ReviveFlashTicks { get; set; }
     public int ActionCooldownTicks { get; set; }
     public int BasicAttackCooldownTicks { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public int SkillWindowOffsetTicks { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public int BasicWindowOffsetTicks { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool NaturalSkillWindowReady { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool NaturalBasicWindowReady { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public bool OnGround { get; set; }
     public Vec2 Pos;
     public Vec2 Vel;
@@ -536,6 +573,7 @@ public sealed class EnemyEntity
     public int AttackCooldownTicks;
     public int HitFlashTicks;
     [System.Text.Json.Serialization.JsonIgnore] public int HitstopTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int HitstopIcdTicks;
     public int BossSkillCdTicks = 150;
     public int BossSlamWarnTicks;
     public int BossSlamWarnMaxTicks = 26;
@@ -543,6 +581,19 @@ public sealed class EnemyEntity
     public int BossCastWindupMaxTicks = 18;
     public int BossPendingSkillCode;
     public int BossPostCastHoldTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossLungeStrikeTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossLungeHitMask;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossSkillCount;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossBasicHitCounter;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossCounterCdTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossSpinTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int BasicHitStreak;
+    [System.Text.Json.Serialization.JsonIgnore] public int BasicHitWindowTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int MobGritTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int MobDashCdTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int MobProvokedTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossPoiseImmunityTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public int BossLastPetPoiseTick = -999;
     public float BossPoise;
     public int BossBlinkWarnTicks;
     public int BossBlinkWarnMaxTicks = 32;
@@ -610,6 +661,7 @@ public sealed class PlayerEntity
     public float Width = 26, Height = 42;
     public int Facing = 1;
     public bool OnGround;
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsSprinting;
     public int JumpsLeft = 2;
     public int CoyoteTicks;
     public int JumpBufferTicks;
@@ -667,6 +719,7 @@ public sealed class PlayerEntity
     public int ChargeFullFlashTicks;
     public bool ChargeInterruptedLock;
     public int IgnoreOneWayTicks;
+    [System.Text.Json.Serialization.JsonIgnore] public float IgnoreOneWayOriginY;
     public HfState State = HfState.Idle;
     public int StateTicks;
     public int InvulnTicks;
@@ -823,6 +876,7 @@ public sealed class SavedPlayerState
     public int ActiveSpiritIndex { get; set; } = 0;
     public int HpPotions { get; set; } = 8;
     public int MpPotions { get; set; } = 8;
+    public int FusionCooldownTicks { get; set; }
     public List<PotionBeltSlot> ItemBelt { get; set; } = new();
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? ExtensionData { get; set; }
@@ -1018,36 +1072,36 @@ public static class PotionCatalog
     // - Revive & 30s Percentage Buff Potions are Shop-only, pure Gold, gated by character LevelReq; SellGold = 50% of single-bottle buy price.
     public static readonly PotionSpec[] All =
     {
-        // 1. 生命药水 (4阶: Lv.1 / 8 / 15 / 22)
-        new("hp_1", "初级生命药水", "初红", PotionCategory.HpRecovery, 1, 120,  0f,    1,  3, 15,  90,  180,  0,    true,  1,  Rarity.Common,   "第1~3关及软云坡怪物掉落 / 商店 Lv.1 可购"),
-        new("hp_2", "中级生命药水", "中红", PotionCategory.HpRecovery, 2, 320,  0f,    8,  3, 35,  210, 180,  0,    true,  4,  Rarity.Uncommon, "第4~6关怪物掉落 / 商店 Lv.8 可购"),
-        new("hp_3", "高级生命药水", "高红", PotionCategory.HpRecovery, 3, 680,  0f,    15, 3, 75,  450, 180,  0,    true,  7,  Rarity.Rare,     "第7~9关怪物掉落 / 商店 Lv.15 可购"),
-        new("hp_4", "特级生命药水", "特红", PotionCategory.HpRecovery, 4, 1250, 0f,    22, 3, 150, 900, 180,  0,    true,  10, Rarity.Epic,     "第10~11关及噩梦怪物掉落 / 商店 Lv.22 可购"),
+        // 1. 生命药水 (4阶: Lv.1 / 8 / 15 / 22, 6.5s冷却)
+        new("hp_1", "初级生命药水", "初红", PotionCategory.HpRecovery, 1, 120,  0f,    1,  3, 15,  90,  390,  0,    true,  1,  Rarity.Common,   "第1~3关及软云坡怪物掉落 / 商店 Lv.1 可购"),
+        new("hp_2", "中级生命药水", "中红", PotionCategory.HpRecovery, 2, 320,  0f,    8,  3, 35,  210, 390,  0,    true,  4,  Rarity.Uncommon, "第4~6关怪物掉落 / 商店 Lv.8 可购"),
+        new("hp_3", "高级生命药水", "高红", PotionCategory.HpRecovery, 3, 680,  0f,    15, 3, 75,  450, 390,  0,    true,  7,  Rarity.Rare,     "第7~9关怪物掉落 / 商店 Lv.15 可购"),
+        new("hp_4", "特级生命药水", "特红", PotionCategory.HpRecovery, 4, 1250, 0f,    22, 3, 150, 900, 390,  0,    true,  10, Rarity.Epic,     "第10~11关及噩梦怪物掉落 / 商店 Lv.22 可购"),
 
-        // 2. 魔法药水 (4阶: Lv.1 / 8 / 15 / 22)
-        new("mp_1", "初级魔法药水", "初蓝", PotionCategory.MpRecovery, 1, 60,   0f,    1,  3, 15,  90,  180,  0,    true,  1,  Rarity.Common,   "第1~3关及软云坡怪物掉落 / 商店 Lv.1 可购"),
-        new("mp_2", "中级魔法药水", "中蓝", PotionCategory.MpRecovery, 2, 150,  0f,    8,  3, 35,  210, 180,  0,    true,  4,  Rarity.Uncommon, "第4~6关怪物掉落 / 商店 Lv.8 可购"),
-        new("mp_3", "高级魔法药水", "高蓝", PotionCategory.MpRecovery, 3, 300,  0f,    15, 3, 75,  450, 180,  0,    true,  7,  Rarity.Rare,     "第7~9关怪物掉落 / 商店 Lv.15 可购"),
-        new("mp_4", "特级魔法药水", "特蓝", PotionCategory.MpRecovery, 4, 550,  0f,    22, 3, 150, 900, 180,  0,    true,  10, Rarity.Epic,     "第10~11关及噩梦怪物掉落 / 商店 Lv.22 可购"),
+        // 2. 魔法药水 (4阶: Lv.1 / 8 / 15 / 22, 5.5s冷却)
+        new("mp_1", "初级魔法药水", "初蓝", PotionCategory.MpRecovery, 1, 60,   0f,    1,  3, 15,  90,  330,  0,    true,  1,  Rarity.Common,   "第1~3关及软云坡怪物掉落 / 商店 Lv.1 可购"),
+        new("mp_2", "中级魔法药水", "中蓝", PotionCategory.MpRecovery, 2, 150,  0f,    8,  3, 35,  210, 330,  0,    true,  4,  Rarity.Uncommon, "第4~6关怪物掉落 / 商店 Lv.8 可购"),
+        new("mp_3", "高级魔法药水", "高蓝", PotionCategory.MpRecovery, 3, 300,  0f,    15, 3, 75,  450, 330,  0,    true,  7,  Rarity.Rare,     "第7~9关怪物掉落 / 商店 Lv.15 可购"),
+        new("mp_4", "特级魔法药水", "特蓝", PotionCategory.MpRecovery, 4, 550,  0f,    22, 3, 150, 900, 330,  0,    true,  10, Rarity.Epic,     "第10~11关及噩梦怪物掉落 / 商店 Lv.22 可购"),
 
-        // 3. 复活药水 (2阶: Lv.8 / 18, 怪物不掉落, 仅商店纯金币购买, 45s冷却)
-        new("rev_1", "初级复活药水", "初复", PotionCategory.Revive,    1, 0,    0.50f, 8,  1, 180, 360, 2700, 0,    false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.8)"),
-        new("rev_2", "高级复活药水", "高复", PotionCategory.Revive,    2, 0,    1.00f, 18, 1, 400, 800, 2700, 0,    false, 1,  Rarity.Legend,   "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.18)"),
+        // 3. 复活药水 (2阶: Lv.8 / 18, 怪物不掉落, 仅商店纯金币购买, 90s冷却)
+        new("rev_1", "初级复活药水", "初复", PotionCategory.Revive,    1, 0,    0.50f, 8,  1, 180, 360, 5400, 0,    false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.8)"),
+        new("rev_2", "高级复活药水", "高复", PotionCategory.Revive,    2, 0,    1.00f, 18, 1, 400, 800, 5400, 0,    false, 1,  Rarity.Legend,   "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.18)"),
 
-        // 4. 神力药水 · 物攻+魔攻双攻统一 (3阶: Lv.5 / 14 / 22, 持续30秒, 15s冷却)
-        new("atk_1", "初级神力药水", "初攻", PotionCategory.DualPowerBuff, 1, 0, 0.15f, 5,  1, 60,  120, 900, 1800, false, 1,  Rarity.Uncommon, "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.5)"),
-        new("atk_2", "中级神力药水", "中攻", PotionCategory.DualPowerBuff, 2, 0, 0.25f, 14, 1, 140, 280, 900, 1800, false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.14)"),
-        new("atk_3", "特级神力药水", "特攻", PotionCategory.DualPowerBuff, 3, 0, 0.35f, 22, 1, 280, 560, 900, 1800, false, 1,  Rarity.Epic,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.22)"),
+        // 4. 神力药水 · 物攻+魔攻双攻统一 (3阶: Lv.5 / 14 / 22, 持续30秒, 45s冷却防无缝永续)
+        new("atk_1", "初级神力药水", "初攻", PotionCategory.DualPowerBuff, 1, 0, 0.15f, 5,  1, 60,  120, 2700, 1800, false, 1,  Rarity.Uncommon, "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.5)"),
+        new("atk_2", "中级神力药水", "中攻", PotionCategory.DualPowerBuff, 2, 0, 0.25f, 14, 1, 140, 280, 2700, 1800, false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.14)"),
+        new("atk_3", "特级神力药水", "特攻", PotionCategory.DualPowerBuff, 3, 0, 0.35f, 22, 1, 280, 560, 2700, 1800, false, 1,  Rarity.Epic,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.22)"),
 
-        // 5. 嗜血药水 · 物法双吸按当前物攻/魔攻计算 (3阶: Lv.5 / 14 / 22, 持续30秒, 15s冷却)
-        new("vamp_1", "初级嗜血药水", "初吸", PotionCategory.OmnivampBuff, 1, 0, 0.08f, 5,  1, 70,  140, 900, 1800, false, 1,  Rarity.Uncommon, "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.5)"),
-        new("vamp_2", "中级嗜血药水", "中吸", PotionCategory.OmnivampBuff, 2, 0, 0.13f, 14, 1, 160, 320, 900, 1800, false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.14)"),
-        new("vamp_3", "特级嗜血药水", "特吸", PotionCategory.OmnivampBuff, 3, 0, 0.18f, 22, 1, 320, 640, 900, 1800, false, 1,  Rarity.Epic,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.22)"),
+        // 5. 嗜血药水 · 物法双吸按当前物攻/魔攻计算 (3阶: Lv.5 / 14 / 22, 持续30秒, 45s冷却)
+        new("vamp_1", "初级嗜血药水", "初吸", PotionCategory.OmnivampBuff, 1, 0, 0.08f, 5,  1, 70,  140, 2700, 1800, false, 1,  Rarity.Uncommon, "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.5)"),
+        new("vamp_2", "中级嗜血药水", "中吸", PotionCategory.OmnivampBuff, 2, 0, 0.13f, 14, 1, 160, 320, 2700, 1800, false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.14)"),
+        new("vamp_3", "特级嗜血药水", "特吸", PotionCategory.OmnivampBuff, 3, 0, 0.18f, 22, 1, 320, 640, 2700, 1800, false, 1,  Rarity.Epic,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.22)"),
 
-        // 6. 疾风药水 · 当前总移速百分比加成 (3阶: Lv.5 / 14 / 22, 持续30秒, 15s冷却)
-        new("spd_1", "初级疾风药水", "初速", PotionCategory.MoveSpeedBuff, 1, 0, 0.15f, 5,  1, 50,  100, 900, 1800, false, 1,  Rarity.Uncommon, "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.5)"),
-        new("spd_2", "中级疾风药水", "中速", PotionCategory.MoveSpeedBuff, 2, 0, 0.25f, 14, 1, 120, 240, 900, 1800, false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.14)"),
-        new("spd_3", "特级疾风药水", "特速", PotionCategory.MoveSpeedBuff, 3, 0, 0.35f, 22, 1, 240, 480, 900, 1800, false, 1,  Rarity.Epic,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.22)")
+        // 6. 疾风药水 · 当前总移速百分比加成 (3阶: Lv.5 / 14 / 22, 持续30秒, 45s冷却)
+        new("spd_1", "初级疾风药水", "初速", PotionCategory.MoveSpeedBuff, 1, 0, 0.15f, 5,  1, 50,  100, 2700, 1800, false, 1,  Rarity.Uncommon, "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.5)"),
+        new("spd_2", "中级疾风药水", "中速", PotionCategory.MoveSpeedBuff, 2, 0, 0.25f, 14, 1, 120, 240, 2700, 1800, false, 1,  Rarity.Rare,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.14)"),
+        new("spd_3", "特级疾风药水", "特速", PotionCategory.MoveSpeedBuff, 3, 0, 0.35f, 22, 1, 240, 480, 2700, 1800, false, 1,  Rarity.Epic,     "怪物不掉落 · 仅限商店纯金币购买 (需 Lv.22)")
     };
 
     public static PotionSpec? Get(string? id)
@@ -1057,6 +1111,13 @@ public static class PotionCatalog
             if (All[i].Id == id) return All[i];
         return null;
     }
+
+    public static int GetMaxBeltStack(PotionCategory cat) => cat switch
+    {
+        PotionCategory.HpRecovery or PotionCategory.MpRecovery => 15,
+        PotionCategory.Revive => 2,
+        _ => 5
+    };
 
     public static PotionSpec GetByTier(bool isHp, int tier)
     {

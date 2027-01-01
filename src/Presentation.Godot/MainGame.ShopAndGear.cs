@@ -64,11 +64,11 @@ public partial class MainGame
     private readonly HashSet<string> _bagDismantleSelected = new();
     private bool _dismantleConfirmOpen = false;
     private string _dismantleConfirmSummary = "";
-    private static readonly Rect2 BtnBagQuickShopRect       = new(976f, 102f, 94f, 26f);
     private static readonly Rect2 BtnBagDismantleToggleRect = new(1000f, 600f, 74f, 28f);
 
     // ─── Shop Modal Layout Rects (Aligned Pixel-Perfect inside 1280x720 ui_shop_panel.png left page x=228..672) ──
-    private static readonly Rect2 BtnShopCloseRect     = new(1100f, 94f, 66f, 66f);
+    private static readonly Rect2 BtnShopCloseRect     = new(1094f, 88f, 78f, 76f);
+    private static readonly Rect2 ShopPanelBodyRect    = new(156f, 52f, 976f, 624f);
     private static Rect2 GetShopTabRect(int ti)        => new(228f + ti * 49f, 212f, 46f, 26f);
     private static readonly Rect2 BtnShopTab0Rect      = GetShopTabRect(0);
     private static readonly Rect2 BtnShopTab1Rect      = GetShopTabRect(1);
@@ -460,6 +460,7 @@ public partial class MainGame
         ResetBagTransientState();
         _shopReturnMode = returnMode;
         _settingsMenuOpen = false;
+        _guideCompendiumOpen = false;
         _shopDupPickerOpen = false;
         _shopDupCandidates.Clear();
         _shopPage = 0;
@@ -556,7 +557,8 @@ public partial class MainGame
             {
                 if (_shopClassFilter == 1 && o.ClassReq != ClassRequirement.SwordsmanOnly) continue;
                 if (_shopClassFilter == 2 && o.ClassReq != ClassRequirement.MageOnly) continue;
-                if (_shopClassFilter == 3 && o.ClassReq != ClassRequirement.Any) continue;
+                if (_shopClassFilter == 3 && o.ClassReq != ClassRequirement.ArcherOnly) continue;
+                if (_shopClassFilter == 4 && o.ClassReq != ClassRequirement.Any) continue;
             }
             _cachedShopOffers.Add(o);
         }
@@ -571,14 +573,14 @@ public partial class MainGame
         return new Rect2(228f + col * 224f, 246f + row * 98f, 216f, 92f);
     }
 
-    private static Rect2 GetShopFilterRect(int fi) => new(478f + fi * 49f, 212f, 45f, 26f);
+    private static Rect2 GetShopFilterRect(int fi) => new(470f + fi * 40f, 212f, 38f, 26f);
 
     private bool HandleShopModalClick(Vector2 mp)
     {
         if (_shopDupPickerOpen)
         {
             Rect2 modal = new(330f, 140f, 620f, 440f);
-            Rect2 closeBtn = new(889f, 182f, 44f, 44f);
+            Rect2 closeBtn = GetModalRubyCloseRect(modal);
             if (!modal.HasPoint(mp) || closeBtn.HasPoint(mp))
             {
                 _shopDupPickerOpen = false;
@@ -605,7 +607,7 @@ public partial class MainGame
             return true;
         }
 
-        if (BtnShopCloseRect.HasPoint(mp))
+        if (BtnShopCloseRect.HasPoint(mp) || !ShopPanelBodyRect.HasPoint(mp))
         {
             _mode = _shopReturnMode;
             _world.IsPaused = (_mode != ScreenMode.Playing);
@@ -636,7 +638,7 @@ public partial class MainGame
         }
 
         if (_shopTab < 3)
-        for (int fi = 0; fi < 4; fi++)
+        for (int fi = 0; fi < 5; fi++)
         {
             if (GetShopFilterRect(fi).HasPoint(mp))
             {
@@ -730,8 +732,15 @@ public partial class MainGame
             }
         }
 
-        if (BtnInfuseNormalRect.HasPoint(mp) && !string.IsNullOrEmpty(_shopSelectedGodUuid))
+        if (BtnInfuseNormalRect.HasPoint(mp))
         {
+            if (string.IsNullOrEmpty(_shopSelectedGodUuid))
+            {
+                _shopMessage = "背包中暂无神兵：请先在左侧「神兵」页兑换或击败首领获取";
+                PlaySfx("forge_fail", 0f, -5f, 0);
+                QueueRedraw();
+                return true;
+            }
             var curTarget = FindBagItemByUuid(_shopSelectedGodUuid);
             if (curTarget == null || curTarget.InfuseLevel >= 5) return true;
             var res = _world.InfuseGodWeapon(_shopSelectedGodUuid, null);
@@ -742,8 +751,15 @@ public partial class MainGame
             return true;
         }
 
-        if (BtnInfuseDupRect.HasPoint(mp) && !string.IsNullOrEmpty(_shopSelectedGodUuid))
+        if (BtnInfuseDupRect.HasPoint(mp))
         {
+            if (string.IsNullOrEmpty(_shopSelectedGodUuid))
+            {
+                _shopMessage = "背包中暂无神兵：请先在左侧「神兵」页兑换或击败首领获取";
+                PlaySfx("forge_fail", 0f, -5f, 0);
+                QueueRedraw();
+                return true;
+            }
             var target = FindBagItemByUuid(_shopSelectedGodUuid);
             if (target == null || target.InfuseLevel >= 5) return true;
             _shopDupCandidates.Clear();
@@ -791,8 +807,8 @@ public partial class MainGame
             DrawCarvedWoodButton(BtnShopBuyerToggle, $"{_shopBuyerPlayer + 1}P 采购", true);
         else
             DrawString(_font, new Vector2(598f, 206f), $"包{_world.UnequippedBagCount}/{_world.UnlockedBagSlots}", HorizontalAlignment.Right, 70f, 11, new Color("#5c3317"));
-        if (BtnShopCloseRect.HasPoint(_mousePos) && !_shopDupPickerOpen)
-            DrawArc(BtnShopCloseRect.GetCenter(), 26f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.85f), 2.2f);
+        if (BtnShopCloseRect.HasPoint(_mousePos) && !_shopDupPickerOpen && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, BtnShopCloseRect.Grow(4f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
         // 5 Compact Sculpted Tabs (军备 / 套装 / 神兵 / 秘药 / 灵宠)
         string[] tabLabels = { "军备", "套装", "神兵", "秘药", "灵宠" };
@@ -802,8 +818,8 @@ public partial class MainGame
         // 4 Compact Class Filter Pills on Equipment Tabs (0..2); clean summary badge on universal Tabs 3 (秘药) & 4 (灵宠)
         if (_shopTab < 3)
         {
-            string[] fLabels = { "全部", "剑士", "法师", "通用" };
-            for (int fi = 0; fi < 4; fi++)
+            string[] fLabels = { "全部", "剑士", "法师", "神箭", "通用" };
+            for (int fi = 0; fi < 5; fi++)
                 DrawCompactTabPill(GetShopFilterRect(fi), fLabels[fi], _shopClassFilter == fi);
         }
         else if (_shopTab == 3)
@@ -935,7 +951,8 @@ public partial class MainGame
             }
             DrawString(_font, new Vector2(card.Position.X + 64f, card.Position.Y + 40f), off.Subtitle, HorizontalAlignment.Left, ownedMatch != null ? 96f : 144f, 10, new Color("#5c3a1e"));
             Color clsInk = off.ClassReq == ClassRequirement.SwordsmanOnly ? new Color("#1e40af")
-                : (off.ClassReq == ClassRequirement.MageOnly ? new Color("#6b21a8") : new Color("#166534"));
+                : (off.ClassReq == ClassRequirement.MageOnly ? new Color("#6b21a8")
+                : (off.ClassReq == ClassRequirement.ArcherOnly ? new Color("#0f766e") : new Color("#166534")));
             bool chLocked = chLockedCard;
             bool lvLocked = lvLockedCard;
             bool anyLocked = chLocked || lvLocked;
@@ -1007,12 +1024,16 @@ public partial class MainGame
                         : (isUlt ? new Color(0.45f, 0.86f, 1f, 0.30f) : new Color(0.38f, 0.78f, 1f, 0.18f));
                     DrawTextureRect(_texSoftRadialGlow, new Rect2(cellR.GetCenter().X - 24f, cellR.Position.Y + 4f, 48f, 48f), false, gCol);
                 }
-                Texture2D? dSheet = !showTiger ? _texSpiritDragonSheets[fi - 1] : null;
-                if (dSheet != null)
+                Texture2D? dSheet = showTiger ? _texSpiritTigerSheets[fi - 1] : _texSpiritDragonSheets[fi - 1];
+                if (dSheet != null && dSheet.GetWidth() >= dSheet.GetHeight() * 2)
                 {
-                    int flapStep = ((int)(Time.GetTicksMsec() / 115) + (fi - 1) * 2) % 10;
-                    int flapFrame = flapStep switch { 0 or 1 => 0, 2 => 1, 3 => 2, 4 => 3, 5 or 6 => 4, 7 => 3, 8 => 2, _ => 1 };
-                    DrawTextureRectRegion(dSheet, new Rect2(cellR.GetCenter().X - 25f, cellR.Position.Y + 2f, 50f, 50f), new Rect2(flapFrame * 160f + 0.5f, 0f, 159f, 160f), Colors.White);
+                    int totF = Math.Max(2, dSheet.GetWidth() / Math.Max(1, dSheet.GetHeight()));
+                    float fw = dSheet.GetWidth() / (float)totF;
+                    float fh = dSheet.GetHeight();
+                    int flapStep = ((int)(Time.GetTicksMsec() / 90) + (fi - 1) * 2) % 8;
+                    int rawFrame = totF >= 12 ? (4 + flapStep) : (flapStep % totF);
+                    int flapFrame = Math.Clamp(rawFrame, 0, totF - 1);
+                    DrawTextureRectRegion(dSheet, new Rect2(cellR.GetCenter().X - 25f, cellR.Position.Y + 2f, 50f, 50f), new Rect2(flapFrame * fw + 0.5f, 0f, fw - 1f, fh), Colors.White);
                     QueueRedraw();
                 }
                 else
@@ -1108,7 +1129,10 @@ public partial class MainGame
 
             float curPct = ForgeAndEconomyService.GetInfuseStatBonusPct(target.InfuseLevel) * 100f;
             float nxtPct = target.InfuseLevel < 5 ? ForgeAndEconomyService.GetInfuseStatBonusPct(target.InfuseLevel + 1) * 100f : curPct;
-            DrawStringShadow(new Vector2(infoPlaque.Position.X + 12f, infoPlaque.Position.Y + 42f), $"属性增幅：+{curPct:0}% → +{nxtPct:0}%（100%成功）", 11, new Color("#86efac"));
+            string infStatTxt = target.Category == WeaponCategory.Bow
+                ? $"弓弦觉醒：射程增幅+{curPct:0}%→+{nxtPct:0}% · 每阶+3.5攻/+0.6%暴/+1.5%速"
+                : $"属性增幅：+{curPct:0}% → +{nxtPct:0}%（100%成功）";
+            DrawStringShadow(new Vector2(infoPlaque.Position.X + 12f, infoPlaque.Position.Y + 42f), infStatTxt, 10, new Color("#86efac"), HorizontalAlignment.Left, infoPlaque.Size.X - 24f);
             if (!string.IsNullOrEmpty(target.GodPassiveDesc))
                 DrawMultilineString(_font, new Vector2(infoPlaque.Position.X + 12f, infoPlaque.Position.Y + 58f), $"特技：{target.GodPassiveDesc}", HorizontalAlignment.Left, infoPlaque.Size.X - 24f, 10, 2, new Color("#fcd34d"));
 
@@ -1121,8 +1145,9 @@ public partial class MainGame
             }
             if (target.InfuseLevel < 5)
             {
-                var (eCost, gCost) = ForgeAndEconomyService.GetInfuseCost(target.InfuseLevel);
-                DrawStringShadow(new Vector2(infoPlaque.Position.X + 12f, infoPlaque.Position.Y + 89f), $"常规注灵：{eCost} 灵能 + {gCost}G", 10, new Color("#fef3c7"));
+                var (eCost, gCost) = ForgeAndEconomyService.GetInfuseCost(target.InfuseLevel, target);
+                string infDualTag = (target.Category is WeaponCategory.Bow or WeaponCategory.Arrow) ? " [双槽0.68×]" : "";
+                DrawStringShadow(new Vector2(infoPlaque.Position.X + 12f, infoPlaque.Position.Y + 89f), $"常规注灵：{eCost} 灵能 + {gCost}G{infDualTag}", 10, new Color("#fef3c7"));
                 DrawStringShadow(new Vector2(infoPlaque.Position.X + 12f, infoPlaque.Position.Y + 106f), $"同名神兵直升：背包可用 ×{dupCount}（手动点选）", 10, new Color("#e9d5ff"));
                 DrawStringShadow(new Vector2(infoPlaque.Position.X + 12f, infoPlaque.Position.Y + 121f), "注：重复神兵不自动抵扣，仅手动消耗", 9, new Color("#d6c2a3"));
 
@@ -1150,9 +1175,9 @@ public partial class MainGame
                 DrawChamferedPlaque(modal, 10f, new Color(0.14f, 0.09f, 0.06f, 0.98f));
 
             DrawStringShadow(new Vector2(440f, 184f), "选择要消耗的同名重复神兵", 17, new Color("#fef08a"), HorizontalAlignment.Center, 400f);
-            Rect2 dupCloseR = new(889f, 182f, 44f, 44f);
-            if (dupCloseR.HasPoint(_mousePos))
-                DrawArc(dupCloseR.GetCenter(), 20f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.88f), 2.2f);
+            Rect2 dupCloseR = GetModalRubyCloseRect(modal);
+            if (dupCloseR.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+                DrawTextureRect(_texSoftRadialGlow, dupCloseR.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
             DrawString(_font, new Vector2(414f, 242f), "免金币升阶 · 溢出灵能自动返还 · 宝石100%退回 · 晶石退60%", HorizontalAlignment.Center, 444f, 11, new Color("#5c3317"));
             for (int i = 0; i < Math.Min(4, _shopDupCandidates.Count); i++)
             {
@@ -1237,14 +1262,15 @@ public partial class MainGame
     // ─── Compact Lightweight Hover Popup with Per-Stat Parenthetical Comparison (+X / -X / +0) ──
     private struct TooltipEffStats
     {
-        public float Atk, Mag, Def, Hp, Mp, Crit, CritDmg, Block, Spd, Steal, PctPen, FlatPen, Cdr, MpRegen, Aspd;
+        public float Atk, Mag, Def, Hp, Mp, Crit, CritDmg, Block, Spd, Steal, PctPen, FlatPen, Cdr, MpRegen, Aspd, BowRange;
+        public int ArrowPierce;
 
         public static TooltipEffStats FromItem(ItemInstance? it, bool asOffHand)
         {
             var r = new TooltipEffStats();
             if (it == null) return r;
             bool isWep = it.Slot == EquipSlot.Weapon;
-            float handMult = (isWep && asOffHand) ? 0.68f : 1.0f;
+            float handMult = (isWep && asOffHand && it.Category != WeaponCategory.Bow) ? 0.68f : 1.0f;
             float infMult = (isWep && it.IsGodWeapon) ? (1f + ForgeAndEconomyService.GetInfuseStatBonusPct(it.InfuseLevel)) : 1.0f;
 
             r.Atk = it.Atk * handMult * infMult;
@@ -1252,18 +1278,25 @@ public partial class MainGame
             r.Def = it.Def * infMult;
             r.Hp = it.BonusHp * infMult;
             r.Mp = it.BonusMp * infMult;
-            r.Crit = it.Crit;
+            int bowInfExtra = (isWep && it.IsGodWeapon && it.Category == WeaponCategory.Bow) ? Math.Clamp(it.InfuseLevel - 1, 0, 4) : 0;
+            if (bowInfExtra > 0) r.Atk += bowInfExtra * 3.5f;
+            r.Crit = it.Crit + bowInfExtra * 0.006f;
             r.Block = it.BlockChance;
             r.Spd = it.MoveSpeedBonus;
             r.Steal = it.LifeSteal;
-            r.Aspd = it.AttackSpeed;
+            r.Aspd = it.AttackSpeed * (1f + bowInfExtra * 0.015f);
+            r.BowRange = it.BowRangeBonus * (it.Category == WeaponCategory.Bow ? infMult : 1f);
+            r.ArrowPierce = it.ArrowPierce;
 
             if (isWep)
             {
-                if (it.Category == WeaponCategory.Axe) r.PctPen += 0.18f;
+                if (it.Category == WeaponCategory.Axe) r.PctPen += 0.22f;
                 else if (it.Category == WeaponCategory.Scythe) r.PctPen += 0.15f;
                 else if (it.Category == WeaponCategory.Greatsword) r.PctPen += 0.08f;
                 else if (it.Category == WeaponCategory.Dagger) r.FlatPen += 12f;
+                else if (it.Category == WeaponCategory.Arrow && it.WeaponSubKind == 0) r.PctPen += 0.13f;
+                else if (it.Category == WeaponCategory.Arrow && it.WeaponSubKind == 1) r.CritDmg += 0.08f;
+                else if (it.Category == WeaponCategory.Bow && it.WeaponSubKind == 1) r.CritDmg += 0.08f;
 
                 if (asOffHand)
                 {
@@ -1307,7 +1340,9 @@ public partial class MainGame
             Spd = a.Spd + b.Spd, Steal = a.Steal + b.Steal,
             PctPen = a.PctPen + b.PctPen, FlatPen = a.FlatPen + b.FlatPen,
             Cdr = a.Cdr + b.Cdr, MpRegen = a.MpRegen + b.MpRegen,
-            Aspd = a.Aspd > 0 ? a.Aspd : b.Aspd
+            Aspd = a.Aspd > 0 ? a.Aspd : b.Aspd,
+            BowRange = a.BowRange + b.BowRange,
+            ArrowPierce = a.ArrowPierce + b.ArrowPierce
         };
     }
 
@@ -1330,16 +1365,18 @@ public partial class MainGame
             {
                 var mainW = GetEquippedItemInSlot(pIdx, EquipSlot.Weapon, false);
                 var offW  = !lo.IsTwoHanded ? GetEquippedItemInSlot(pIdx, EquipSlot.Weapon, true) : null;
+                bool archerBow = hover.Category == WeaponCategory.Bow;
+                bool archerArrow = hover.Category == WeaponCategory.Arrow;
                 if (mainW?.Uuid == hover.Uuid)
                 {
                     isSelfWorn = true;
-                    cmpTargetText = "★ 当前角色正在穿戴此主手装备";
+                    cmpTargetText = archerArrow ? "★ 当前角色正在穿戴此右手箭矢" : "★ 当前角色正在穿戴此主手装备";
                 }
                 else if (offW?.Uuid == hover.Uuid)
                 {
                     isSelfWorn = true;
                     hoverAsOffHand = true;
-                    cmpTargetText = "★ 当前角色正在穿戴此副手装备";
+                    cmpTargetText = archerBow ? "★ 当前角色正在穿戴此左手长弓" : "★ 当前角色正在穿戴此副手装备";
                 }
                 else if (hover.HandType == HandType.TwoHand)
                 {
@@ -1356,11 +1393,13 @@ public partial class MainGame
                     {
                         hasBaselineItem = true;
                         eqSt = TooltipEffStats.FromItem(offW, true);
-                        cmpTargetText = $"对比副手：{offW.Name} (按68%副手折算)";
+                        cmpTargetText = archerBow
+                            ? $"对比左手长弓：{offW.Name}"
+                            : $"对比副手：{offW.Name} (按68%副手折算)";
                     }
                     else
                     {
-                        cmpTargetText = lo.IsTwoHanded ? "对比副手：未穿戴 (当前双手)" : "对比副手：未穿戴";
+                        cmpTargetText = archerBow ? "对比左手长弓：未穿戴" : (lo.IsTwoHanded ? "对比副手：未穿戴 (当前双手)" : "对比副手：未穿戴");
                     }
                 }
                 else
@@ -1369,11 +1408,11 @@ public partial class MainGame
                     {
                         hasBaselineItem = true;
                         eqSt = TooltipEffStats.FromItem(mainW, false);
-                        cmpTargetText = $"对比主手：{mainW.Name}";
+                        cmpTargetText = archerArrow ? $"对比右手箭矢：{mainW.Name}" : $"对比主手：{mainW.Name}";
                     }
                     else
                     {
-                        cmpTargetText = "对比主手：未穿戴";
+                        cmpTargetText = archerArrow ? "对比右手箭矢：未穿戴" : "对比主手：未穿戴";
                     }
                 }
             }
@@ -1451,9 +1490,11 @@ public partial class MainGame
         AddPctStat("吸血", hovSt.Steal, eqSt.Steal);
         AddPctStat("冷却", hovSt.Cdr, eqSt.Cdr);
         AddDecStat("回蓝", "/s", hovSt.MpRegen, eqSt.MpRegen);
-        if (hover.Slot == EquipSlot.Weapon && !hover.IsOffHandOnly)
+        AddPctStat("射程", hovSt.BowRange, eqSt.BowRange);
+        AddIntStat("箭穿", hovSt.ArrowPierce, eqSt.ArrowPierce);
+        if (hover.Slot == EquipSlot.Weapon && hover.Category != WeaponCategory.Arrow && (!hover.IsOffHandOnly || hover.Category == WeaponCategory.Bow))
         {
-            string bTxt = $"攻速 {hovSt.Aspd:0.00}";
+            string bTxt = hover.Category == WeaponCategory.Bow ? $"射速 {hovSt.Aspd:0.00}" : $"攻速 {hovSt.Aspd:0.00}";
             if (isSelfWorn || p == null || !hasBaselineItem) statRows.Add((bTxt, "", Colors.White));
             else
             {
@@ -1475,12 +1516,32 @@ public partial class MainGame
         var setDef = EquipmentCatalog.GetSet(hover.SetId);
         bool hasSet = setDef != null;
 
-        string affixStr = hover.Affixes.Count > 0 ? $"词条：{string.Join(" · ", hover.Affixes)}" : "";
-        int affixLines = hover.Affixes.Count > 0 ? CountWrappedLines(affixStr, inW, 9, 3) : 0;
+        string subTrait = hover.Slot == EquipSlot.Weapon ? (hover.Category switch
+        {
+            WeaponCategory.Arrow => hover.WeaponSubKind switch
+            {
+                0 => "箭系特性：破甲重簇（护甲穿透+13%）",
+                1 => "箭系特性：锯齿倒钩（暴伤+8% · 无弓刺击+12%）",
+                _ => "箭系特性：鸣镝宽羽（箭体判定宽度+46%）"
+            },
+            WeaponCategory.Bow => hover.WeaponSubKind switch
+            {
+                0 => "弓系特性：疾风反曲（极速连射 · 移速+3%）",
+                1 => "弓系特性：苍鹰狙击（暴伤+8% · >280px远距伤+8%）",
+                _ => "弓系特性：龙骨战弓（高暴击 · 奔跑砸地伤+10%）"
+            },
+            _ => ""
+        }) : "";
+        string rawAffix = hover.Affixes.Count > 0 ? $"词条：{string.Join(" · ", hover.Affixes)}" : "";
+        string affixStr = !string.IsNullOrEmpty(subTrait) && !string.IsNullOrEmpty(rawAffix)
+            ? $"{subTrait} · {rawAffix}"
+            : (!string.IsNullOrEmpty(subTrait) ? subTrait : rawAffix);
+        int affixLines = !string.IsNullOrEmpty(affixStr) ? CountWrappedLines(affixStr, inW, 9, 3) : 0;
         string godPasStr = hover.IsGodWeapon ? $"特技：{hover.GodPassiveDesc}" : "";
         int godPasLines = hover.IsGodWeapon ? CountWrappedLines(godPasStr, inW, 9, 3) : 0;
-        string setDescStr = (hasSet && setDef != null) ? $"{setDef.TwoPieceDesc}  {setDef.FourPieceDesc}" : "";
-        int setDescLines = hasSet ? CountWrappedLines(setDescStr, inW, 9, 3) : 0;
+        int setTwoLines = (hasSet && setDef != null) ? CountWrappedLines(setDef.TwoPieceDesc, inW, 9, 2) : 0;
+        int setFourLines = (hasSet && setDef != null) ? CountWrappedLines(setDef.FourPieceDesc, inW, 9, 2) : 0;
+        int setDescLines = setTwoLines + setFourLines;
 
         float headerH = p != null ? 64f : 38f;
         float statH = gridRowCount * 15.5f + 4f;
@@ -1505,7 +1566,10 @@ public partial class MainGame
         DrawStringShadow(new Vector2(inX, ty + 20f), title, 13, rCol, HorizontalAlignment.Left, inW);
 
         string sub = $"{GetRarityLabel(hover.Rarity)} · {EquipmentCatalog.GetClassReqLabel(hover.ClassReq)}";
-        if (hover.Slot == EquipSlot.Weapon) sub += hover.IsOffHandOnly ? " · 副手" : (hover.HandType == HandType.TwoHand ? " · 双手" : " · 单手");
+        if (hover.Slot == EquipSlot.Weapon)
+            sub += hover.Category == WeaponCategory.Bow ? " · 左手长弓"
+                : (hover.Category == WeaponCategory.Arrow ? " · 右手箭矢"
+                : (hover.IsOffHandOnly ? " · 副手" : (hover.HandType == HandType.TwoHand ? " · 双手" : " · 单手")));
         if (hover.ArmorClass != ArmorClass.None) sub += $" · {EquipmentCatalog.GetArmorClassLabel(hover.ArmorClass)}";
         sub += $" · Lv.{hover.LevelReq}";
         DrawStringShadow(new Vector2(inX, ty + 34f), sub, 10, new Color("#e7d5b4"), HorizontalAlignment.Left, inW);
@@ -1513,8 +1577,8 @@ public partial class MainGame
         if (p != null)
         {
             string viewerRole = _world.Players.Count > 1
-                ? $"{pIdx + 1}P {(p.Class == PlayerClass.Mage ? "星灵法师" : "疾风剑圣")}"
-                : (p.Class == PlayerClass.Mage ? "星灵法师" : "疾风剑圣");
+                ? $"{pIdx + 1}P {GetClassDisplayName(p.Class)}"
+                : GetClassDisplayName(p.Class);
             string wearTxt = tipWear.CanWear
                 ? $"✓ {viewerRole} 可穿戴"
                 : $"✕ {viewerRole} 不可穿戴：{tipWear.DetailReason}";
@@ -1556,18 +1620,18 @@ public partial class MainGame
         {
             int ownedPieces = 0;
             if (p != null && !string.IsNullOrEmpty(hover.SetId))
-            {
-                foreach (var kv in p.EquippedGear)
-                    if (FindBagItemByUuid(kv.Value)?.SetId == hover.SetId) ownedPieces++;
-            }
+                ownedPieces = StatAggregator.GetActiveSetCounts(p).GetValueOrDefault(hover.SetId, 0);
             DrawStringShadow(new Vector2(inX, cy), $"【{setDef.Name}】({ownedPieces}/4件)", 10, new Color("#c084fc"), HorizontalAlignment.Left, inW);
             cy += 14f;
-            DrawMultilineString(_font, new Vector2(inX, cy), setDescStr, HorizontalAlignment.Left, inW, 9, 3, ownedPieces >= 2 ? new Color("#86efac") : new Color("#e7d5b4"));
-            cy += setDescLines * 12.5f + 3f;
+            DrawMultilineString(_font, new Vector2(inX, cy), setDef.TwoPieceDesc, HorizontalAlignment.Left, inW, 9, 2, ownedPieces >= 2 ? new Color("#86efac") : new Color("#a8a29e"));
+            cy += setTwoLines * 12.5f;
+            DrawMultilineString(_font, new Vector2(inX, cy), setDef.FourPieceDesc, HorizontalAlignment.Left, inW, 9, 2, ownedPieces >= 4 ? new Color("#86efac") : new Color("#a8a29e"));
+            cy += setFourLines * 12.5f + 3f;
         }
 
         int maxS = hover.EffectiveMaxSockets;
-        DrawStringShadow(new Vector2(inX, cy), maxS == 0 ? "宝石孔位：副手装备 (0孔)" : $"宝石孔位 ({hover.SocketedGems.Count}/{maxS})：", 9, new Color("#e7d5b4"));
+        string zeroSockTxt = hover.Category == WeaponCategory.Arrow ? "宝石孔位：初阶箭矢 (0孔·精良起开孔)" : "宝石孔位：副手装备 (0孔)";
+        DrawStringShadow(new Vector2(inX, cy), maxS == 0 ? zeroSockTxt : $"宝石孔位 ({hover.SocketedGems.Count}/{maxS})：", 9, new Color("#e7d5b4"));
         if (maxS > 0)
         {
             for (int si = 0; si < maxS; si++)
@@ -1617,9 +1681,9 @@ public partial class MainGame
         }
 
         DrawStringShadow(new Vector2(450f, 226f), "高阶装备拆解确认", 17, new Color("#fef08a"), HorizontalAlignment.Center, 380f);
-        Rect2 closeGem = new(854f, 222f, 40f, 40f);
-        if (closeGem.HasPoint(_mousePos))
-            DrawArc(closeGem.GetCenter(), 18f, 0f, MathF.Tau, 22, new Color(1f, 0.92f, 0.48f, 0.88f), 2.0f);
+        Rect2 closeGem = GetModalRubyCloseRect(box);
+        if (closeGem.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, closeGem.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
         DrawMultilineString(_font, new Vector2(438f, 304f), _dismantleConfirmSummary, HorizontalAlignment.Center, 404f, 14, -1, new Color("#451a03"));
         DrawString(_font, new Vector2(438f, 394f), "提示：已镶嵌宝石 100% 无损退回 · 强化晶石返还 60%", HorizontalAlignment.Center, 404f, 11, new Color("#166534"));
@@ -1636,7 +1700,7 @@ public partial class MainGame
         Rect2 box = new(370f, 190f, 540f, 340f);
         Rect2 okBtn = new(476f, 434f, 148f, 38f);
         Rect2 noBtn = new(656f, 434f, 148f, 38f);
-        Rect2 closeGem = new(854f, 222f, 40f, 40f);
+        Rect2 closeGem = GetModalRubyCloseRect(box);
         if (okBtn.HasPoint(mp))
         {
             string? prevUuid = (_bagSelectedIdx >= 0 && _bagSelectedIdx < _world.SharedInventory.Count) ? _world.SharedInventory[_bagSelectedIdx].Uuid : null;
@@ -1660,5 +1724,42 @@ public partial class MainGame
             return true;
         }
         return true;
+    }
+
+    private static float ScoreItemForUpgradeCheck(ItemInstance it, PlayerClass viewerClass)
+    {
+        if (it.Slot == EquipSlot.Weapon && it.Category == WeaponCategory.Bow)
+            return it.Atk * 0.7f + (it.AttackSpeed - 1f) * 145f + it.BowRangeBonus * 140f + it.Crit * 210f + it.EffectiveMaxSockets * 10f + (it.IsGodWeapon ? 35f + it.InfuseLevel * 12f : 0f);
+        if (it.Slot == EquipSlot.Weapon && it.Category == WeaponCategory.Arrow)
+            return it.Atk * 1.45f + it.ArrowPierce * 22f + it.Crit * 180f + (it.WeaponSubKind == 0 ? 16f : 10f) + it.EffectiveMaxSockets * 10f + (it.IsGodWeapon ? 35f + it.InfuseLevel * 12f : 0f);
+        float offStat = viewerClass == PlayerClass.Mage ? it.Mag * 1.4f + it.Atk * 0.25f : it.Atk * 1.4f + it.Mag * 0.25f;
+        return offStat + it.Def * 1.1f + it.BonusHp * 0.16f + it.BonusMp * 0.12f + it.Crit * 190f + it.LifeSteal * 220f + it.BowRangeBonus * 125f + it.ArrowPierce * 22f + it.MoveSpeedBonus * 120f + it.EffectiveMaxSockets * 9f;
+    }
+
+    private bool IsBagItemUpgradeForViewer(ItemInstance candidate, PlayerEntity? viewer, int pIdx)
+    {
+        if (viewer == null || _world.IsItemEquippedByAnyPlayer(candidate.Uuid)) return false;
+        ItemInstance? cur = null;
+        if (candidate.Slot == EquipSlot.Weapon)
+        {
+            if (candidate.IsOffHandOnly)
+                cur = GetEquippedItemInSlot(pIdx, EquipSlot.Weapon, true);
+            else
+                cur = GetEquippedItemInSlot(pIdx, EquipSlot.Weapon, false);
+        }
+        else if (viewer.EquippedGear.TryGetValue(candidate.Slot, out var eqId) && !string.IsNullOrEmpty(eqId))
+        {
+            cur = _world.SharedInventory.FirstOrDefault(x => x.Uuid == eqId);
+        }
+        if (cur == null)
+        {
+            if (candidate.Slot == EquipSlot.Weapon && candidate.IsOffHandOnly && viewer.Class != PlayerClass.Archer)
+            {
+                var lo = viewer.Loadouts[viewer.ActiveLoadoutIndex];
+                if (lo.IsTwoHanded) return false;
+            }
+            return true;
+        }
+        return ScoreItemForUpgradeCheck(candidate, viewer.Class) > ScoreItemForUpgradeCheck(cur, viewer.Class) + 3.5f;
     }
 }

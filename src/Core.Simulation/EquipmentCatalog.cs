@@ -41,6 +41,12 @@ public static class EquipmentCatalog
         new("beast_sovereign","驭兽王权套", ArmorClass.Light, ClassRequirement.Any,
             "2件: 移速 +10% · 攻魔 +10%",
             "4件: 暴击 +8% · 回蓝 +2.5/s · 协同灵兽共鸣"),
+        new("wind_hunter",    "追风猎神套", ArmorClass.Light, ClassRequirement.ArcherOnly,
+            "2件: 射速 +12% · 移速 +8%",
+            "4件: 暴击 +8% · 跳跃三向箭与技能伤害 +18%"),
+        new("sky_hawkeye",    "穿云鹰眼套", ArmorClass.Light, ClassRequirement.ArcherOnly,
+            "2件: 暴击 +10% · 射程与箭速 +15%",
+            "4件: 箭穿+1 · 暴伤+22% · 破甲+8% · 穿透递增+8%"),
     };
 
     public static SetBonusSpec? GetSet(string? setId)
@@ -80,7 +86,7 @@ public static class EquipmentCatalog
     public static int GetDismantleEnergy(Rarity r) => r switch
     {
         Rarity.Common   => 3,
-        Rarity.Uncommon => 10,
+        Rarity.Uncommon => 5,
         Rarity.Rare     => 30,
         Rarity.Epic     => 90,
         _               => 300
@@ -100,7 +106,9 @@ public static class EquipmentCatalog
         int baseVal = GetSellGold(it.Rarity);
         if (it.Slot == EquipSlot.Weapon)
         {
-            float mult = it.HandType == HandType.TwoHand ? 1.35f : (it.IsOffHandOnly ? 0.75f : 1.0f);
+            float mult = it.Category == WeaponCategory.Bow ? 0.90f
+                : (it.Category == WeaponCategory.Arrow ? 0.80f
+                : (it.HandType == HandType.TwoHand ? 1.35f : (it.IsOffHandOnly ? 0.75f : 1.0f)));
             return (int)(MathF.Round((baseVal * mult) / 5f) * 5f);
         }
         return baseVal;
@@ -129,6 +137,7 @@ public static class EquipmentCatalog
     {
         ClassRequirement.SwordsmanOnly => "[剑士专属]",
         ClassRequirement.MageOnly      => "[法师专属]",
+        ClassRequirement.ArcherOnly    => "[神箭手专属]",
         _                              => "[全职业通用]"
     };
 
@@ -136,8 +145,11 @@ public static class EquipmentCatalog
     {
         if (item.ClassReq == ClassRequirement.SwordsmanOnly && cls != PlayerClass.Swordsman) return false;
         if (item.ClassReq == ClassRequirement.MageOnly && cls != PlayerClass.Mage) return false;
+        if (item.ClassReq == ClassRequirement.ArcherOnly && cls != PlayerClass.Archer) return false;
         if (item.Slot == EquipSlot.Weapon)
         {
+            if (cls == PlayerClass.Archer)
+                return item.Category is WeaponCategory.Bow or WeaponCategory.Arrow;
             if (item.Category == WeaponCategory.Banner) return true;
             if (cls == PlayerClass.Swordsman)
                 return item.Category is WeaponCategory.Sword or WeaponCategory.Greatsword or WeaponCategory.DualBlades or WeaponCategory.Shield or WeaponCategory.Dagger or WeaponCategory.Axe;
@@ -146,6 +158,8 @@ public static class EquipmentCatalog
         }
         if (item.ArmorClass == ArmorClass.Heavy && cls != PlayerClass.Swordsman) return false;
         if (item.ArmorClass == ArmorClass.Cloth && cls != PlayerClass.Mage) return false;
+        if (cls == PlayerClass.Archer && item.Slot is EquipSlot.Helmet or EquipSlot.Armor or EquipSlot.Cape or EquipSlot.Boots && item.ArmorClass is not (ArmorClass.Light or ArmorClass.None))
+            return false;
         return true;
     }
 
@@ -167,6 +181,8 @@ public static class EquipmentCatalog
             WeaponCategory.Banner     => new[] { "麻布小战旗", "狼纹绿钢猎旗", "蔚蓝银鹰战旗", "幽影龙兽战旗", "帝王金翼圣旗" }[tier],
             WeaponCategory.Dagger     => new[] { "生锈短匕", "翡翠猎牙匕", "寒霜月影匕", "暗曜血纹匕", "暗夜星陨神匕" }[tier],
             WeaponCategory.Axe        => new[] { "粗铁柴斧", "绿钢伐木战斧", "霜铁狂狮重斧", "黑曜裂地魔斧", "裂空龙皇神斧" }[tier],
+            WeaponCategory.Bow        => new[] { "枯木反曲弓", "翠羽疾风弓", "银翼苍鹰长弓", "岚影紫晶长弓", "追风神兵圣弓" }[tier],
+            WeaponCategory.Arrow      => new[] { "新手铁箭", "精钢破甲箭", "寒铁穿云重箭", "紫曜贯星神箭", "破界流星圣箭" }[tier],
             _                         => "冒险武器"
         };
     }
@@ -235,6 +251,8 @@ public static class EquipmentCatalog
         WeaponCategory.Tome       => ("eternal_codex", "释放法师技能返还25%法力并缩减输出技能冷却0.45秒(冷却2.5秒)"),
         WeaponCategory.OrbFocus   => ("astral_orb", "释放输出技能激发天穹星核，免费齐射2枚星核追弹并回复8%法力(冷却2.5秒)"),
         WeaponCategory.Banner     => ("imperial_banner", "攻击命中鼓舞全队与精灵：附加15%伤害并回复精灵5%生命(冷却3秒)"),
+        WeaponCategory.Bow        => ("gale_volley", "每3次射击激发追风连珠，免费追射一支70%伤害破风灵矢(冷却1.8秒)"),
+        WeaponCategory.Arrow      => ("star_piercer", "穿透或暴击激发贯星裂甲，附加22%破甲伤害并施加2.8秒破甲/首领1.1秒(冷却2.4秒)"),
         _                         => ("god_aura",     "每3次攻击触发神兵圣辉，附加18%额外伤害")
     };
 
@@ -248,7 +266,48 @@ public static class EquipmentCatalog
         return it;
     }
 
-    public static ItemInstance CreateWeapon(WeaponCategory cat, Rarity r, int chapterScale = 1, DeterministicRng? rng = null, string? customName = null, bool addAffixes = true)
+    public static string GetArcherBowName(int subKind, int tier) => (Math.Clamp(subKind, 0, 2)) switch
+    {
+        1 => new[] { "猎手木长弓", "苍鹰绿钢长弓", "银羽穿云长弓", "星鹰紫曜长弓", "苍穹天鹰神弓" }[tier],
+        2 => new[] { "兽骨重猎弓", "赤铜刃角战弓", "霜龙破阵战弓", "魔龙黑曜战弓", "龙皇裂天战弓" }[tier],
+        _ => new[] { "枯木反曲弓", "翠羽疾风弓", "疾风银翼猎弓", "岚影紫晶猎弓", "追风神兵圣弓" }[tier],
+    };
+
+    public static string GetArcherArrowName(int subKind, int tier) => (Math.Clamp(subKind, 0, 2)) switch
+    {
+        1 => new[] { "猎牙短刺箭", "绿钢倒钩刺箭", "霜刃锯齿刺箭", "血月裂魂刺箭", "弑神龙牙圣箭" }[tier],
+        2 => new[] { "竹羽鸣镝箭", "翠风响羽箭", "疾风青羽箭", "星岚裂空羽箭", "天籁神风圣箭" }[tier],
+        _ => new[] { "粗铁重簇箭", "精钢破甲箭", "寒铁穿云重箭", "紫曜贯星神箭", "破界流星圣箭" }[tier],
+    };
+
+    public static ItemInstance CreateQuiverTalisman(Rarity r, int chapterScale = 1, DeterministicRng? rng = null)
+    {
+        int tier = GetRarityRank(r);
+        float rMult = tier switch { 4 => 1.85f, 3 => 1.42f, 2 => 1.18f, 1 => 1.02f, _ => 0.86f };
+        float scale = (1f + Math.Max(0, chapterScale - 1) * 0.18f) * rMult;
+        string qName = new[] { "猎风皮箭囊", "翠羽灵箭囊", "苍鹰秘银箭囊", "岚影紫晶箭囊", "追星神兵圣箭囊" }[tier];
+        var it = new ItemInstance
+        {
+            TemplateId = $"acc_quiver_t{tier}",
+            Name = qName,
+            Slot = EquipSlot.Talisman,
+            ClassReq = ClassRequirement.ArcherOnly,
+            Rarity = r,
+            LevelReq = GetLevelReqForRarity(r),
+            MaxSockets = GetDefaultSockets(r, false),
+            Atk = MathF.Round(9.5f * scale),
+            BowRangeBonus = MathF.Round((0.04f + tier * 0.02f) * 1000f) / 1000f,
+            Crit = 0.042f + tier * 0.013f,
+            LifeSteal = MathF.Round((0.015f + tier * 0.0065f) * 1000f) / 1000f,
+            MoveSpeedBonus = 0.05f,
+            ArrowPierce = tier >= 2 ? 1 : 0
+        };
+        if (rng != null && tier >= 1)
+            ApplyRandomAffixes(it, rng, is2H: false, isOff: false);
+        return it;
+    }
+
+    public static ItemInstance CreateWeapon(WeaponCategory cat, Rarity r, int chapterScale = 1, DeterministicRng? rng = null, string? customName = null, bool addAffixes = true, int? explicitSubKind = null)
     {
         bool is2H = cat is WeaponCategory.Greatsword or WeaponCategory.DualBlades or WeaponCategory.Axe or WeaponCategory.Staff or WeaponCategory.Scythe;
         bool isOff = cat is WeaponCategory.Shield or WeaponCategory.Tome or WeaponCategory.OrbFocus or WeaponCategory.Banner;
@@ -256,6 +315,7 @@ public static class EquipmentCatalog
         {
             WeaponCategory.Sword or WeaponCategory.Greatsword or WeaponCategory.DualBlades or WeaponCategory.Shield or WeaponCategory.Dagger or WeaponCategory.Axe => ClassRequirement.SwordsmanOnly,
             WeaponCategory.Wand or WeaponCategory.Staff or WeaponCategory.Scythe or WeaponCategory.Tome or WeaponCategory.OrbFocus => ClassRequirement.MageOnly,
+            WeaponCategory.Bow or WeaponCategory.Arrow => ClassRequirement.ArcherOnly,
             _ => ClassRequirement.Any
         };
 
@@ -350,6 +410,65 @@ public static class EquipmentCatalog
                 it.Crit = 0.04f + tier * 0.01f;
                 it.MoveSpeedBonus = 0.04f + tier * 0.01f;
                 break;
+            case WeaponCategory.Bow:
+            {
+                int sk = explicitSubKind ?? (rng != null ? rng.RangeInt(0, 3) : (tier % 3));
+                it.WeaponSubKind = Math.Clamp(sk, 0, 2);
+                it.TemplateId = $"wp_bow_s{it.WeaponSubKind}_t{tier}";
+                if (customName == null) it.Name = GetArcherBowName(it.WeaponSubKind, tier);
+                it.MaxSockets = tier >= 4 ? 2 : 1;
+                if (it.WeaponSubKind == 0) // 疾风反曲弓：最高射速
+                {
+                    it.Atk = MathF.Round(9.0f * scale);
+                    it.AttackSpeed = 1.28f + tier * 0.015f;
+                    it.Crit = 0.042f + tier * 0.012f;
+                    it.BowRangeBonus = 0.08f + tier * 0.03f;
+                    it.MoveSpeedBonus = 0.03f;
+                }
+                else if (it.WeaponSubKind == 1) // 苍鹰羽翼长弓：最高射程与箭速
+                {
+                    it.Atk = MathF.Round(10.0f * scale);
+                    it.AttackSpeed = 1.18f + tier * 0.012f;
+                    it.Crit = 0.050f + tier * 0.013f;
+                    it.BowRangeBonus = 0.20f + tier * 0.045f;
+                }
+                else // 龙骨刃角战弓：最高暴击率
+                {
+                    it.Atk = MathF.Round(11.5f * scale);
+                    it.AttackSpeed = 1.13f + tier * 0.012f;
+                    it.Crit = 0.070f + tier * 0.017f;
+                    it.BowRangeBonus = 0.12f + tier * 0.035f;
+                }
+                break;
+            }
+            case WeaponCategory.Arrow:
+            {
+                int sk = explicitSubKind ?? (rng != null ? rng.RangeInt(0, 3) : (tier % 3));
+                it.WeaponSubKind = Math.Clamp(sk, 0, 2);
+                it.TemplateId = $"wp_arrow_s{it.WeaponSubKind}_t{tier}";
+                if (customName == null) it.Name = GetArcherArrowName(it.WeaponSubKind, tier);
+                it.MaxSockets = tier >= 2 ? 1 : 0;
+                if (it.WeaponSubKind == 0) // 破甲重簇箭：最高穿透 + 10% 护甲穿透
+                {
+                    it.Atk = MathF.Round(30.8f * scale);
+                    it.ArrowPierce = 1 + (tier >= 1 ? 1 : 0) + (tier >= 3 ? 1 : 0);
+                    it.AttackSpeed = 1.24f;
+                }
+                else if (it.WeaponSubKind == 1) // 锯齿短柄刺箭：高攻微暴 + 无弓刺击专精
+                {
+                    it.Atk = MathF.Round(32.2f * scale);
+                    it.ArrowPierce = 1 + (tier >= 2 ? 1 : 0);
+                    it.Crit = 0.025f;
+                    it.AttackSpeed = 1.28f;
+                }
+                else // 鸣镝裂风羽箭：高攻高穿均衡 + 破风宽判定
+                {
+                    it.Atk = MathF.Round(31.4f * scale);
+                    it.ArrowPierce = 1 + (tier >= 1 ? 1 : 0) + (tier >= 4 ? 1 : 0);
+                    it.AttackSpeed = 1.26f;
+                }
+                break;
+            }
         }
 
         if (tier >= 4)
@@ -410,22 +529,23 @@ public static class EquipmentCatalog
         float slotWeight = slot switch { EquipSlot.Armor => 1.35f, EquipSlot.Helmet => 1.0f, EquipSlot.Boots => 0.92f, _ => 0.85f };
         if (ac == ArmorClass.Heavy)
         {
-            it.Def = MathF.Round(13f * scale * slotWeight);
-            it.BonusHp = MathF.Round(55f * scale * slotWeight);
+            it.Def = MathF.Round(16f * scale * slotWeight);
+            it.BonusHp = MathF.Round(82f * scale * slotWeight);
             if (slot == EquipSlot.Boots) it.MoveSpeedBonus = 0.03f + tier * 0.01f;
         }
         else if (ac == ArmorClass.Cloth)
         {
-            it.Def = MathF.Round(8f * scale * slotWeight);
+            it.Def = MathF.Round(9.5f * scale * slotWeight);
             it.Mag = MathF.Round(7f * scale * slotWeight);
-            it.BonusMp = MathF.Round(42f * scale * slotWeight);
+            it.BonusHp = MathF.Round(28f * scale * slotWeight);
+            it.BonusMp = MathF.Round(44f * scale * slotWeight);
             if (slot == EquipSlot.Boots) it.MoveSpeedBonus = 0.04f + tier * 0.01f;
         }
         else // Light (universal)
         {
-            it.Def = MathF.Round(10f * scale * slotWeight);
+            it.Def = MathF.Round(12f * scale * slotWeight);
             it.Crit = 0.025f + tier * 0.01f;
-            it.BonusHp = MathF.Round(34f * scale * slotWeight);
+            it.BonusHp = MathF.Round(52f * scale * slotWeight);
             it.MoveSpeedBonus = (slot == EquipSlot.Boots ? 0.06f : 0.02f) + tier * 0.01f;
         }
 
@@ -501,11 +621,16 @@ public static class EquipmentCatalog
         int maxAffix = isOff ? Math.Min(2, tier) : Math.Min(4, tier);
         if (maxAffix <= 0) return;
 
+        float baseAffixAtk = it.Atk;
+        float baseAffixMag = it.Mag;
+        float baseAffixDef = it.Def;
         var p = Prefixes[rng.RangeInt(0, Prefixes.Length)];
+        if (it.ClassReq == ClassRequirement.ArcherOnly && p.MagPct > 0 && p.AtkPct <= 0)
+            p = Prefixes[0]; // 射手专属装屏蔽纯魔攻废词缀，转为疾风破军词缀
         it.Affixes.Add($"{p.Prefix}词缀");
-        if (p.AtkPct > 0) it.Atk += MathF.Round(MathF.Max(3f, it.Atk * p.AtkPct) * w);
-        if (p.MagPct > 0) it.Mag += MathF.Round(MathF.Max(3f, it.Mag * p.MagPct) * w);
-        if (p.DefPct > 0) it.Def += MathF.Round(MathF.Max(2f, it.Def * p.DefPct) * w);
+        if (p.AtkPct > 0) it.Atk += MathF.Round(MathF.Max(3f, baseAffixAtk * p.AtkPct) * w);
+        if (p.MagPct > 0) it.Mag += MathF.Round(MathF.Max(3f, baseAffixMag * p.MagPct) * w);
+        if (p.DefPct > 0) it.Def += MathF.Round(MathF.Max(2f, baseAffixDef * p.DefPct) * w);
         if (p.Crit > 0) it.Crit += p.Crit * w;
         if (p.Spd > 0) it.MoveSpeedBonus += p.Spd * 0.5f;
         if (p.LifeSteal > 0) it.LifeSteal += p.LifeSteal * w;
@@ -522,10 +647,12 @@ public static class EquipmentCatalog
         if (maxAffix >= 3)
         {
             var p2 = Prefixes[rng.RangeInt(0, Prefixes.Length)];
+            if (it.ClassReq == ClassRequirement.ArcherOnly && p2.MagPct > 0 && p2.AtkPct <= 0)
+                p2 = Prefixes[0];
             it.Affixes.Add($"精铸·{p2.Prefix}");
-            if (p2.AtkPct > 0) it.Atk += MathF.Round(MathF.Max(2f, it.Atk * p2.AtkPct * 0.6f) * w);
-            if (p2.MagPct > 0) it.Mag += MathF.Round(MathF.Max(2f, it.Mag * p2.MagPct * 0.6f) * w);
-            if (p2.DefPct > 0) it.Def += MathF.Round(MathF.Max(2f, it.Def * p2.DefPct * 0.6f) * w);
+            if (p2.AtkPct > 0) it.Atk += MathF.Round(MathF.Max(2f, baseAffixAtk * p2.AtkPct * 0.6f) * w);
+            if (p2.MagPct > 0) it.Mag += MathF.Round(MathF.Max(2f, baseAffixMag * p2.MagPct * 0.6f) * w);
+            if (p2.DefPct > 0) it.Def += MathF.Round(MathF.Max(2f, baseAffixDef * p2.DefPct * 0.6f) * w);
             if (p2.Crit > 0) it.Crit += p2.Crit * 0.6f * w;
         }
         if (maxAffix >= 4)
@@ -577,12 +704,22 @@ public static class EquipmentCatalog
                 () => CreateWeapon(WeaponCategory.Tome, Rarity.Uncommon, uScale)),
             new("shop_w_dg_g", 0, "翡翠猎影匕首", "精良单手匕首 · 固穿高暴", P(340, uScale), 0, ClassRequirement.SwordsmanOnly, Rarity.Uncommon, "equip",
                 () => CreateWeapon(WeaponCategory.Dagger, Rarity.Uncommon, uScale)),
-            new("shop_w_ax_g", 0, "青钢破甲重斧", "精良双手战斧 · 18%破甲", P(500, uScale), 0, ClassRequirement.SwordsmanOnly, Rarity.Uncommon, "equip",
+            new("shop_w_ax_g", 0, "青钢破甲重斧", "精良双手战斧 · 22%破甲", P(500, uScale), 0, ClassRequirement.SwordsmanOnly, Rarity.Uncommon, "equip",
                 () => CreateWeapon(WeaponCategory.Axe, Rarity.Uncommon, uScale)),
             new("shop_o_ob_g", 0, "翠灵凝魔宝珠", "精良副手法珠 · 回蓝减CD", P(240, uScale), 0, ClassRequirement.MageOnly, Rarity.Uncommon, "equip",
                 () => CreateWeapon(WeaponCategory.OrbFocus, Rarity.Uncommon, uScale)),
             new("shop_o_bn_g", 0, "狼纹绿钢猎旗", "精良副手战旗 · 通用", P(240, uScale), 0, ClassRequirement.Any, Rarity.Uncommon, "equip",
                 () => CreateWeapon(WeaponCategory.Banner, Rarity.Uncommon, uScale)),
+            new("shop_w_bow0_g", 0, "翠羽疾风弓", "精良左手长弓 · 高射速暴击", P(320, uScale), 0, ClassRequirement.ArcherOnly, Rarity.Uncommon, "equip",
+                () => CreateWeapon(WeaponCategory.Bow, Rarity.Uncommon, uScale, explicitSubKind: 0)),
+            new("shop_w_bow1_g", 0, "苍鹰绿钢长弓", "精良左手长弓 · 远射程精准", P(320, uScale), 0, ClassRequirement.ArcherOnly, Rarity.Uncommon, "equip",
+                () => CreateWeapon(WeaponCategory.Bow, Rarity.Uncommon, uScale, explicitSubKind: 1)),
+            new("shop_w_arr0_g", 0, "精钢破甲箭", "精良右手箭矢 · 高穿透伤害", P(280, uScale), 0, ClassRequirement.ArcherOnly, Rarity.Uncommon, "equip",
+                () => CreateWeapon(WeaponCategory.Arrow, Rarity.Uncommon, uScale, explicitSubKind: 0)),
+            new("shop_w_arr1_g", 0, "绿钢倒钩刺箭", "精良右手箭矢 · 高攻近战两用", P(280, uScale), 0, ClassRequirement.ArcherOnly, Rarity.Uncommon, "equip",
+                () => CreateWeapon(WeaponCategory.Arrow, Rarity.Uncommon, uScale, explicitSubKind: 1)),
+            new("shop_a_quiv_g", 0, "翠羽灵箭囊", "精良射手专属护符 · 攻暴移速", P(260, uScale), 0, ClassRequirement.ArcherOnly, Rarity.Uncommon, "equip",
+                () => CreateQuiverTalisman(Rarity.Uncommon, uScale)),
 
             // Tab 1: 套装与进阶 (金币 + 灵能组合 · 稀有单/双手差异化 + 套装部位权重定价)
             new("shop_r_sw", 1, "飞翼圣骑士剑", "稀有单手剑 · 2孔", P(780, rScale), 45, ClassRequirement.SwordsmanOnly, Rarity.Rare, "equip",
@@ -593,7 +730,7 @@ public static class EquipmentCatalog
                 () => CreateWeapon(WeaponCategory.Wand, Rarity.Rare, rScale), MinChapter: 2),
             new("shop_r_db", 1, "风暴蓝晶双太刀", "稀有双手双刃 · 高暴击", P(1120, rScale), 65, ClassRequirement.SwordsmanOnly, Rarity.Rare, "equip",
                 () => CreateWeapon(WeaponCategory.DualBlades, Rarity.Rare, rScale), MinChapter: 2),
-            new("shop_r_ax", 1, "裂冰重装战斧", "稀有双手战斧 · 18%破甲", P(1120, rScale), 65, ClassRequirement.SwordsmanOnly, Rarity.Rare, "equip",
+            new("shop_r_ax", 1, "裂冰重装战斧", "稀有双手战斧 · 22%破甲", P(1120, rScale), 65, ClassRequirement.SwordsmanOnly, Rarity.Rare, "equip",
                 () => CreateWeapon(WeaponCategory.Axe, Rarity.Rare, rScale), MinChapter: 2),
             new("shop_r_sc", 1, "寒铁月牙镰", "稀有双手魔镰 · 吸血", P(1120, rScale), 65, ClassRequirement.MageOnly, Rarity.Rare, "equip",
                 () => CreateWeapon(WeaponCategory.Scythe, Rarity.Rare, rScale), MinChapter: 2),
@@ -601,79 +738,117 @@ public static class EquipmentCatalog
                 () => CreateWeapon(WeaponCategory.OrbFocus, Rarity.Rare, rScale), MinChapter: 2),
             new("shop_r_bn", 1, "蔚蓝银鹰战旗", "稀有通用副手 · 光环", P(560, rScale), 35, ClassRequirement.Any, Rarity.Rare, "equip",
                 () => CreateWeapon(WeaponCategory.Banner, Rarity.Rare, rScale), MinChapter: 2),
-            // 1. 苍穹骑士套（重甲·剑士，按部位属性权重差异化定价）
-            new("shop_s_sk_h", 1, "苍穹骑士·头盔", "史诗重甲套装 · 剑士", P(1050, sScale), 100, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 4),
-            new("shop_s_sk_a", 1, "苍穹骑士·战甲", "史诗重甲套装 · 剑士", P(1350, sScale), 120, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Armor, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 4),
-            new("shop_s_sk_c", 1, "苍穹骑士·披风", "史诗重甲套装 · 剑士", P(900, sScale), 90, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Cape, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 4),
-            new("shop_s_sk_b", 1, "苍穹骑士·战靴", "史诗重甲套装 · 剑士", P(980, sScale), 94, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Boots, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 4),
+            // 1. 苍穹骑士套（重甲·剑士，第7章解锁保底补齐，按部位属性权重差异化高阶定价）
+            new("shop_s_sk_h", 1, "苍穹骑士·头盔", "史诗重甲套装 · 剑士", P(2600, sScale), 230, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 7),
+            new("shop_s_sk_a", 1, "苍穹骑士·战甲", "史诗重甲套装 · 剑士", P(3300, sScale), 280, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Armor, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 7),
+            new("shop_s_sk_c", 1, "苍穹骑士·披风", "史诗重甲套装 · 剑士", P(2200, sScale), 200, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Cape, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 7),
+            new("shop_s_sk_b", 1, "苍穹骑士·战靴", "史诗重甲套装 · 剑士", P(2400, sScale), 215, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Boots, ArmorClass.Heavy, Rarity.Epic, sScale, setId: "sky_knight"), MinChapter: 7),
             // 2. 炽焰魔导套（布甲·法师）
-            new("shop_s_bm_h", 1, "炽焰魔导·法帽", "史诗布甲套装 · 法师", P(1050, sScale), 100, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 4),
-            new("shop_s_bm_a", 1, "炽焰魔导·法袍", "史诗布甲套装 · 法师", P(1350, sScale), 120, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Armor, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 4),
-            new("shop_s_bm_c", 1, "炽焰魔导·披风", "史诗布甲套装 · 法师", P(900, sScale), 90, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Cape, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 4),
-            new("shop_s_bm_b", 1, "炽焰魔导·法靴", "史诗布甲套装 · 法师", P(980, sScale), 94, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Boots, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 4),
+            new("shop_s_bm_h", 1, "炽焰魔导·法帽", "史诗布甲套装 · 法师", P(2600, sScale), 230, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 7),
+            new("shop_s_bm_a", 1, "炽焰魔导·法袍", "史诗布甲套装 · 法师", P(3300, sScale), 280, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Armor, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 7),
+            new("shop_s_bm_c", 1, "炽焰魔导·披风", "史诗布甲套装 · 法师", P(2200, sScale), 200, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Cape, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 7),
+            new("shop_s_bm_b", 1, "炽焰魔导·法靴", "史诗布甲套装 · 法师", P(2400, sScale), 215, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Boots, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "blazing_mage"), MinChapter: 7),
             // 3. 狂血影刃套（轻甲·剑士）
-            new("shop_s_bs_h", 1, "狂血影刃·兜帽", "史诗轻甲套装 · 剑士", P(1050, sScale), 100, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 4),
-            new("shop_s_bs_a", 1, "狂血影刃·轻甲", "史诗轻甲套装 · 剑士", P(1350, sScale), 120, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Armor, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 4),
-            new("shop_s_bs_c", 1, "狂血影刃·披风", "史诗轻甲套装 · 剑士", P(900, sScale), 90, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Cape, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 4),
-            new("shop_s_bs_b", 1, "狂血影刃·战靴", "史诗轻甲套装 · 剑士", P(980, sScale), 94, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Boots, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 4),
+            new("shop_s_bs_h", 1, "狂血影刃·兜帽", "史诗轻甲套装 · 剑士", P(2600, sScale), 230, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 7),
+            new("shop_s_bs_a", 1, "狂血影刃·轻甲", "史诗轻甲套装 · 剑士", P(3300, sScale), 280, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Armor, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 7),
+            new("shop_s_bs_c", 1, "狂血影刃·披风", "史诗轻甲套装 · 剑士", P(2200, sScale), 200, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Cape, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 7),
+            new("shop_s_bs_b", 1, "狂血影刃·战靴", "史诗轻甲套装 · 剑士", P(2400, sScale), 215, ClassRequirement.SwordsmanOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Boots, ArmorClass.Light, Rarity.Epic, sScale, setId: "blood_shadow"), MinChapter: 7),
             // 4. 极冰秘法套（布甲·法师）
-            new("shop_s_fm_h", 1, "极冰秘法·法帽", "史诗布甲套装 · 法师", P(1050, sScale), 100, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 4),
-            new("shop_s_fm_a", 1, "极冰秘法·法袍", "史诗布甲套装 · 法师", P(1350, sScale), 120, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Armor, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 4),
-            new("shop_s_fm_c", 1, "极冰秘法·披风", "史诗布甲套装 · 法师", P(900, sScale), 90, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Cape, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 4),
-            new("shop_s_fm_b", 1, "极冰秘法·法靴", "史诗布甲套装 · 法师", P(980, sScale), 94, ClassRequirement.MageOnly, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Boots, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 4),
+            new("shop_s_fm_h", 1, "极冰秘法·法帽", "史诗布甲套装 · 法师", P(2600, sScale), 230, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 7),
+            new("shop_s_fm_a", 1, "极冰秘法·法袍", "史诗布甲套装 · 法师", P(3300, sScale), 280, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Armor, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 7),
+            new("shop_s_fm_c", 1, "极冰秘法·披风", "史诗布甲套装 · 法师", P(2200, sScale), 200, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Cape, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 7),
+            new("shop_s_fm_b", 1, "极冰秘法·法靴", "史诗布甲套装 · 法师", P(2400, sScale), 215, ClassRequirement.MageOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Boots, ArmorClass.Cloth, Rarity.Epic, sScale, setId: "frost_mystic"), MinChapter: 7),
             // 5. 驭兽王权套（轻甲·全职业通用）
-            new("shop_s_bv_h", 1, "驭兽王权·头盔", "史诗轻甲套装 · 全职业", P(1050, sScale), 100, ClassRequirement.Any, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 4),
-            new("shop_s_bv_a", 1, "驭兽王权·轻甲", "史诗轻甲套装 · 全职业", P(1350, sScale), 120, ClassRequirement.Any, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Armor, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 4),
-            new("shop_s_bv_c", 1, "驭兽王权·披风", "史诗轻甲套装 · 全职业", P(900, sScale), 90, ClassRequirement.Any, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Cape, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 4),
-            new("shop_s_bv_b", 1, "驭兽王权·战靴", "史诗轻甲套装 · 全职业", P(980, sScale), 94, ClassRequirement.Any, Rarity.Epic, "equip",
-                () => CreateArmor(EquipSlot.Boots, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 4),
+            new("shop_s_bv_h", 1, "驭兽王权·头盔", "史诗轻甲套装 · 全职业", P(2600, sScale), 230, ClassRequirement.Any, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 7),
+            new("shop_s_bv_a", 1, "驭兽王权·轻甲", "史诗轻甲套装 · 全职业", P(3300, sScale), 280, ClassRequirement.Any, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Armor, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 7),
+            new("shop_s_bv_c", 1, "驭兽王权·披风", "史诗轻甲套装 · 全职业", P(2200, sScale), 200, ClassRequirement.Any, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Cape, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 7),
+            new("shop_s_bv_b", 1, "驭兽王权·战靴", "史诗轻甲套装 · 全职业", P(2400, sScale), 215, ClassRequirement.Any, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Boots, ArmorClass.Light, Rarity.Epic, sScale, setId: "beast_sovereign"), MinChapter: 7),
+            new("shop_r_bow", 1, "银羽穿云长弓", "稀有左手长弓 · 远射程高暴", P(720, rScale), 42, ClassRequirement.ArcherOnly, Rarity.Rare, "equip",
+                () => CreateWeapon(WeaponCategory.Bow, Rarity.Rare, rScale, explicitSubKind: 1), MinChapter: 2),
+            new("shop_r_arr", 1, "寒铁穿云重箭", "稀有右手箭矢 · 1孔高穿高攻", P(680, rScale), 40, ClassRequirement.ArcherOnly, Rarity.Rare, "equip",
+                () => CreateWeapon(WeaponCategory.Arrow, Rarity.Rare, rScale, explicitSubKind: 0), MinChapter: 2),
+            new("shop_r_quiv_b", 1, "苍鹰秘银箭囊", "稀有射手专属护符 · 穿透+1射程吸血", P(650, rScale), 38, ClassRequirement.ArcherOnly, Rarity.Rare, "equip",
+                () => CreateQuiverTalisman(Rarity.Rare, rScale), MinChapter: 2),
+            new("shop_r_quiv", 1, "岚影紫晶箭囊", "史诗射手专属护符 · 穿透+1高暴吸血", P(2300, sScale), 210, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateQuiverTalisman(Rarity.Epic, sScale), MinChapter: 7),
+            new("shop_s_wh_h", 1, "追风猎神·羽冠", "史诗轻甲套装 · 神箭手", P(2600, sScale), 230, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Light, Rarity.Epic, sScale, setId: "wind_hunter"), MinChapter: 7),
+            new("shop_s_wh_a", 1, "追风猎神·猎装", "史诗轻甲套装 · 神箭手", P(3300, sScale), 280, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Armor, ArmorClass.Light, Rarity.Epic, sScale, setId: "wind_hunter"), MinChapter: 7),
+            new("shop_s_wh_c", 1, "追风猎神·披风", "史诗轻甲套装 · 神箭手", P(2200, sScale), 200, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Cape, ArmorClass.Light, Rarity.Epic, sScale, setId: "wind_hunter"), MinChapter: 7),
+            new("shop_s_wh_b", 1, "追风猎神·飞靴", "史诗轻甲套装 · 神箭手", P(2400, sScale), 215, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Boots, ArmorClass.Light, Rarity.Epic, sScale, setId: "wind_hunter"), MinChapter: 7),
+            new("shop_s_sh_h", 1, "穿云鹰眼·头冠", "史诗轻甲套装 · 神箭手", P(2600, sScale), 230, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Helmet, ArmorClass.Light, Rarity.Epic, sScale, setId: "sky_hawkeye"), MinChapter: 7),
+            new("shop_s_sh_a", 1, "穿云鹰眼·轻甲", "史诗轻甲套装 · 神箭手", P(3300, sScale), 280, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Armor, ArmorClass.Light, Rarity.Epic, sScale, setId: "sky_hawkeye"), MinChapter: 7),
+            new("shop_s_sh_c", 1, "穿云鹰眼·披风", "史诗轻甲套装 · 神箭手", P(2200, sScale), 200, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Cape, ArmorClass.Light, Rarity.Epic, sScale, setId: "sky_hawkeye"), MinChapter: 7),
+            new("shop_s_sh_b", 1, "穿云鹰眼·战靴", "史诗轻甲套装 · 神箭手", P(2400, sScale), 215, ClassRequirement.ArcherOnly, Rarity.Epic, "equip",
+                () => CreateArmor(EquipSlot.Boots, ArmorClass.Light, Rarity.Epic, sScale, setId: "sky_hawkeye"), MinChapter: 7),
 
-            // Tab 2: 神兵秘库 (副手 2600/300E < 单手 3800/420E < 双手 5500~5800/600~620E)
-            new("shop_g_sw", 2, "圣剑·艾斯卡利伯", "橙金神兵 · 单手圣剑", P(3800, gScale), 420, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Sword, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_gs", 2, "凤凰烈焰巨剑", "橙金神兵 · 双手巨剑", P(5500, gScale), 600, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Greatsword, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_dg", 2, "暗夜星陨神匕", "橙金神兵 · 单手极速破甲匕", P(3800, gScale), 420, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Dagger, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_ax", 2, "裂空龙皇神斧", "橙金神兵 · 双手重型破甲斧", P(5500, gScale), 600, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Axe, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_db", 2, "烈阳神曦双圣刃", "橙金神兵 · 双手极速双刃", P(5500, gScale), 600, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.DualBlades, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_wd", 2, "星辰圣辉魔杖", "橙金神兵 · 单手魔杖", P(3800, gScale), 420, ClassRequirement.MageOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Wand, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_st", 2, "炽阳凤凰神杖", "橙金神兵 · 双手长杖", P(5500, gScale), 600, ClassRequirement.MageOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Staff, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_drg", 2, "苍龙蓄能法杖", "橙金神兵 · 双手蓄力龙头冲锋", P(5800, gScale), 620, ClassRequirement.MageOnly, Rarity.Legend, "equip",
-                () => CreateDragonChargeStaff(gScale), MinChapter: 5),
-            new("shop_g_sc", 2, "冥月日蚀神镰", "橙金神兵 · 双手星界魔镰", P(5500, gScale), 600, ClassRequirement.MageOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Scythe, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_sh", 2, "圣光狮心王盾", "橙金神兵副手 · 圣光反震", P(2600, gScale), 300, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Shield, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_tm", 2, "炽阳永恒法典", "橙金神兵副手 · 永恒回响", P(2600, gScale), 300, ClassRequirement.MageOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Tome, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_ob", 2, "天穹星核神珠", "橙金神兵副手 · 天穹星核", P(2600, gScale), 300, ClassRequirement.MageOnly, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.OrbFocus, Rarity.Legend, gScale), MinChapter: 5),
-            new("shop_g_bn", 2, "帝王金翼圣旗", "橙金神兵副手 · 帝王鼓舞", P(2600, gScale), 300, ClassRequirement.Any, Rarity.Legend, "equip",
-                () => CreateWeapon(WeaponCategory.Banner, Rarity.Legend, gScale), MinChapter: 5),
+            // Tab 2: 神兵秘库 · 后期高阶保底兑换 (第8章解锁 · 副手 13000/1100E < 单手 19000/1600E < 双手 27500~29000/2250~2350E)
+            new("shop_g_sw", 2, "圣剑·艾斯卡利伯", "橙金神兵 · 单手圣剑", P(19000, gScale), 1600, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Sword, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_gs", 2, "凤凰烈焰巨剑", "橙金神兵 · 双手巨剑", P(27500, gScale), 2250, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Greatsword, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_dg", 2, "暗夜星陨神匕", "橙金神兵 · 单手极速破甲匕", P(19000, gScale), 1600, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Dagger, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_ax", 2, "裂空龙皇神斧", "橙金神兵 · 双手重型破甲斧", P(27500, gScale), 2250, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Axe, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_db", 2, "烈阳神曦双圣刃", "橙金神兵 · 双手极速双刃", P(27500, gScale), 2250, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.DualBlades, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_wd", 2, "星辰圣辉魔杖", "橙金神兵 · 单手魔杖", P(19000, gScale), 1600, ClassRequirement.MageOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Wand, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_st", 2, "炽阳凤凰神杖", "橙金神兵 · 双手长杖", P(27500, gScale), 2250, ClassRequirement.MageOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Staff, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_drg", 2, "苍龙蓄能法杖", "橙金神兵 · 双手蓄力龙头冲锋", P(29000, gScale), 2350, ClassRequirement.MageOnly, Rarity.Legend, "equip",
+                () => CreateDragonChargeStaff(gScale), MinChapter: 8),
+            new("shop_g_sc", 2, "冥月日蚀神镰", "橙金神兵 · 双手星界魔镰", P(27500, gScale), 2250, ClassRequirement.MageOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Scythe, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_sh", 2, "圣光狮心王盾", "橙金神兵副手 · 圣光反震", P(13000, gScale), 1100, ClassRequirement.SwordsmanOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Shield, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_tm", 2, "炽阳永恒法典", "橙金神兵副手 · 永恒回响", P(13000, gScale), 1100, ClassRequirement.MageOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Tome, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_ob", 2, "天穹星核神珠", "橙金神兵副手 · 天穹星核", P(13000, gScale), 1100, ClassRequirement.MageOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.OrbFocus, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_bn", 2, "帝王金翼圣旗", "橙金神兵副手 · 帝王鼓舞", P(13000, gScale), 1100, ClassRequirement.Any, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Banner, Rarity.Legend, gScale), MinChapter: 8),
+            new("shop_g_bow0", 2, "追风神兵圣弓", "橙金神兵左弓 · 极速追风连珠", P(16000, gScale), 1380, ClassRequirement.ArcherOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Bow, Rarity.Legend, gScale, explicitSubKind: 0), MinChapter: 8),
+            new("shop_g_bow1", 2, "苍穹天鹰神弓", "橙金神兵左弓 · 超远追风连珠", P(16000, gScale), 1380, ClassRequirement.ArcherOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Bow, Rarity.Legend, gScale, explicitSubKind: 1), MinChapter: 8),
+            new("shop_g_bow2", 2, "龙皇裂天战弓", "橙金神兵左弓 · 高暴追风连珠", P(16000, gScale), 1380, ClassRequirement.ArcherOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Bow, Rarity.Legend, gScale, explicitSubKind: 2), MinChapter: 8),
+            new("shop_g_arr0", 2, "破界流星圣箭", "橙金神兵右箭 · 高穿贯星裂甲", P(15000, gScale), 1300, ClassRequirement.ArcherOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Arrow, Rarity.Legend, gScale, explicitSubKind: 0), MinChapter: 8),
+            new("shop_g_arr1", 2, "弑神龙牙圣箭", "橙金神兵右箭 · 极攻贯星裂甲", P(15000, gScale), 1300, ClassRequirement.ArcherOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Arrow, Rarity.Legend, gScale, explicitSubKind: 1), MinChapter: 8),
+            new("shop_g_arr2", 2, "天籁神风圣箭", "橙金神兵右箭 · 宽幅贯星裂甲", P(15000, gScale), 1300, ClassRequirement.ArcherOnly, Rarity.Legend, "equip",
+                () => CreateWeapon(WeaponCategory.Arrow, Rarity.Legend, gScale, explicitSubKind: 2), MinChapter: 8),
+            new("shop_g_quiv", 2, "追星神兵圣箭囊", "橙金射手专属护符 · 穿透+1高暴", P(14000, gScale), 1200, ClassRequirement.ArcherOnly, Rarity.Legend, "equip",
+                () => CreateQuiverTalisman(Rarity.Legend, gScale), MinChapter: 8),
 
             // Tab 4: 皇家灵宠 (商店限定双神宠 · 地图绝不掉落 · 购买后槽位恒定不锁，可重复购买用于升星或双人同带!)
             new("shop_pet_frost_dragon", 4, "霜鳞幼龙", "皇家飞行神宠 · 四阶天穹冰龙", 60000, 2000, ClassRequirement.Any, Rarity.Legend, "pet:frost_dragon"),

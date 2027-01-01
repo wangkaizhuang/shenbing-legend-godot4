@@ -14,20 +14,25 @@ public partial class MainGame : Node2D
         public Vector2 Vel = new(0f, -1.15f);
         public float TextWidth = 36f;
         public string Text = "";
+        public bool IsMiss;
         public Color Color;
         public float Scale = 1f;
         public int TicksLeft = 50;
         public int MaxTicks = 48;
     }
 
+    private int _floatSpawnSeq;
+
     private void SpawnFloatingCombatText(float worldX, float worldY, string label, Color col, float fScale, int fTicks, bool allowFan = true)
     {
         if (_floats.Count >= 48) _floats.RemoveAt(0);
-        int ptSz = Math.Clamp((int)(13.5f * Math.Clamp(fScale, 0.85f, 1.65f) * 1.12f), 11, 24);
+        bool isMissLabel = label.Contains("MISS") || label.Contains("闪避");
+        float basePt = isMissLabel ? 11.5f : 13.5f;
+        int ptSz = Math.Clamp((int)(basePt * Math.Clamp(fScale, 0.85f, 1.65f) * 1.12f), 11, 24);
         float textW = _font != null
             ? MathF.Max(24f, _font.GetStringSize(label, HorizontalAlignment.Left, -1, ptSz).X)
             : MathF.Max(24f, label.Length * ptSz * 0.75f);
-        int fanSlot = allowFan ? ((_floats.Count % 5) - 2) : 0;
+        int fanSlot = allowFan ? (((_floatSpawnSeq++) % 5) - 2) : 0;
         float fx = worldX + fanSlot * 14f - textW * 0.5f;
         float fy = worldY;
         float sepY = 17.5f * MathF.Max(1f, fScale * 0.88f);
@@ -56,6 +61,7 @@ public partial class MainGame : Node2D
             Vel = new Vector2(fanVx, fScale >= 1.35f ? -1.45f : -1.15f),
             TextWidth = textW,
             Text = label,
+            IsMiss = isMissLabel,
             Color = col,
             Scale = fScale,
             TicksLeft = fTicks,
@@ -100,12 +106,28 @@ public partial class MainGame : Node2D
         public int MaxTicks;
     }
 
-    private SimulationWorld _world = new();
+    private static ulong CreateLiveSessionSeed()
+    {
+        ulong rnd = (ulong)System.Random.Shared.NextInt64(1L, long.MaxValue);
+        ulong ticks = (ulong)System.Diagnostics.Stopwatch.GetTimestamp();
+        ulong s = rnd ^ (ticks << 13) ^ (ticks >> 7);
+        return s == 0UL ? 0x5EED_2026_1228UL : s;
+    }
+
+    private Vector2 EventMouseToCanvas(InputEventMouse ev)
+    {
+        if (IsInsideTree() && MakeInputLocal(ev) is InputEventMouse localEv)
+            return localEv.Position;
+        return ev.Position;
+    }
+
+    private SimulationWorld _world = new(CreateLiveSessionSeed());
     private readonly InputRouter _input = new();
     private ScreenMode _mode = ScreenMode.Title;
 
     private PlayerClass _selectedClass = PlayerClass.Mage;
     private PlayerClass _selectedP2Class = PlayerClass.Swordsman;
+    private bool _prevTitleKeyA = false, _prevTitleKeyD = false;
     private bool _coopMode = false;
     private int _saveDeleteConfirmSlot = 0;
     private static readonly Rect2 BtnTitleP2ClassRect = new(768f, 608f, 176f, 34f);
@@ -116,11 +138,13 @@ public partial class MainGame : Node2D
     private bool _onboardingHintDismissed = false;
     private readonly Vector2[] _plaqueBuf8 = new Vector2[8];
     private readonly Vector2[] _plaqueBuf9 = new Vector2[9];
-    private string _forgeMessage = "按 [Enter] 强化当前武器，按 [L] 切换幸运宝石，按 [F/Esc] 返回战斗";
+    private string _forgeMessage = "按 [Enter] 强化当前装备，按 [L] 切换幸运宝石，按 [Esc] 返回冒险";
 
     private float _camX = 0f;
+    private float _smoothedMaxCamX = 0f;
     private float _shakeMag = 0f;
-    private ulong _lastCritShakeMs = 0;
+    private int _lastCritShakeTick = -999;
+    private int _lastPetModalUiStep = -1;
     private float _hudPlayerHpTrail = 1f;
     private float _hudPet1HpTrail = 1f;
     private float _hudPet2HpTrail = 1f;
@@ -128,9 +152,7 @@ public partial class MainGame : Node2D
     private float _hudBossHpTrail = 1f;
     private Vector2 _worldRenderOffset = Vector2.Zero;
     private Transform2D _activeWorldXf = Transform2D.Identity;
-    private sealed class LootFeedEntry { public string Text = ""; public Color DotColor; public int TicksLeft = 210; }
     private readonly List<FloatingText> _floats = new();
-    private readonly List<LootFeedEntry> _lootFeed = new();
     private bool _settingsMenuOpen = false;
     private readonly List<VfxBurst> _bursts = new();
     private readonly List<VfxParticle> _particles = new();
@@ -138,19 +160,34 @@ public partial class MainGame : Node2D
     private readonly Dictionary<int, List<Vector2>> _orbTrails = new();
     private readonly HashSet<int> _lockedIds = new();
     private readonly Dictionary<int, int> _attackAnimTicks = new();
+    private readonly Dictionary<int, int> _prevAttackAnimTicks = new();
     private readonly Dictionary<int, int> _attackAnimMaxTicks = new();
     private readonly Dictionary<int, float> _walkPhase = new();
+    private readonly Dictionary<int, float> _prevWalkPhase = new();
+    private readonly Dictionary<int, float> _heroLeanRad = new();
     private readonly Dictionary<int, int> _walkStopGraceTicks = new();
 
     private Font _font = null!;
     private Texture2D? _texSwordsman;
     private Texture2D? _texMage;
+    private Texture2D? _texArcher;
     private Texture2D? _sheetSwordsman;
-    private Image? _baseSwordsmanImg, _baseMageImg, _maskSwordsmanImg, _maskMageImg;
+    private Texture2D? _sheetArcher;
+    private Texture2D? _sheetSwordsmanLoco;
+    private Texture2D? _sheetMageLoco;
+    private Texture2D? _sheetArcherLoco;
+    private Image? _baseSwordsmanImg, _baseMageImg, _baseArcherImg, _maskSwordsmanImg, _maskMageImg, _maskArcherImg;
+    private Image? _baseSwordsmanLocoImg, _baseMageLocoImg, _baseArcherLocoImg, _maskSwordsmanLocoImg, _maskMageLocoImg, _maskArcherLocoImg;
+    private Texture2D? _texWpBowSwift, _texWpBowHawkeye, _texWpBowWarbow;
+    private Texture2D? _texWpArrowBodkin, _texWpArrowSerrated, _texWpArrowGale;
+    private Texture2D? _texEqQuiver;
+    private Texture2D? _vfxArFistSmash, _vfxArSpiralArrow, _vfxArFalconBolt, _vfxArWindVortex, _vfxArRainArrow;
     private Image? _pdHelmetT1Img, _pdHelmetT2Img, _pdHelmetT3Img, _pdHelmetT4Img;
     private Texture2D? _texHelmetT1, _texHelmetT2, _texHelmetT3, _texHelmetT4;
     private Texture2D? _texWpGreatswordLegend, _texWpSwordEpic, _texWpStaffLegend;
+    private Texture2D? _vfxDoubleJumpRipple;
     private readonly Dictionary<int, Texture2D> _equippedSheetCache = new();
+    private readonly Dictionary<int, Texture2D> _equippedLocoSheetCache = new();
     private Texture2D? _sheetMage;
     private Texture2D? _sheetSlime;
     private Texture2D? _sheetMushroom;
@@ -179,6 +216,15 @@ public partial class MainGame : Node2D
     private readonly Texture2D?[] _texSpiritTigerForms   = new Texture2D?[4];
     private readonly Texture2D?[] _texSpiritDragonSheets = new Texture2D?[4];
     private readonly Texture2D?[] _texSpiritTigerSheets  = new Texture2D?[4];
+    private readonly Texture2D?[] _texSpiritStoneSheets  = new Texture2D?[4];
+    private readonly Texture2D?[] _texSpiritMoonSheets   = new Texture2D?[4];
+    private readonly Texture2D?[] _texSpiritWaterSheets  = new Texture2D?[4];
+    private bool _mapWalkActive;
+    private int _mapWalkDestChapter = -1;
+    private float _mapWalkElapsed;
+    private float _mapWalkDuration = 0.65f;
+    private float _mapWalkTotalLen;
+    private readonly List<Vector2> _mapWalkPath = new();
     private readonly Texture2D?[] _texSpiritStoneHurtForms = new Texture2D?[4];
     private readonly Texture2D?[] _texSpiritMoonHurtForms  = new Texture2D?[4];
     private readonly Texture2D?[] _texSpiritWaterHurtForms = new Texture2D?[4];
@@ -271,22 +317,25 @@ public partial class MainGame : Node2D
     private string? _resetModalItemUuid = null;
     private bool _resetOptEnhance = true;
     private bool _resetOptGems = true;
-    private static readonly Rect2 BtnResetCloseRect     = new(889f, 182f, 44f, 44f);
+    private static Rect2 BtnResetCloseRect => GetModalRubyCloseRect(new Rect2(330f, 140f, 620f, 440f));
     private static readonly Rect2 BtnResetOptEnhRect    = new(414f, 260f, 444f, 62f);
     private static readonly Rect2 BtnResetOptGemsRect   = new(414f, 330f, 444f, 62f);
     private static readonly Rect2 BtnResetConfirmOkRect = new(466f, 472f, 160f, 38f);
     private static readonly Rect2 BtnResetConfirmNoRect = new(654f, 472f, 160f, 38f);
     private static readonly Vector2 ForgePanelPos = new(0f, 0f);
     private static readonly Vector2 ForgePanelSize = new(1280f, 720f);
-    private static readonly Rect2 BtnForgeCloseRect = new(1006f, 88f, 70f, 70f);
-    private static readonly Rect2 BtnForgeGemRect   = new(413f, 356f, 60f, 60f);
-    private static readonly Rect2 BtnForgeDoRect    = new(718f, 484f, 138f, 38f);
+    private static readonly Rect2 ForgePanelBodyRect  = new(212f, 52f, 868f, 632f);
+    private static readonly Rect2 ForgeMainSocketRect = new(402f, 224f, 82f, 82f);
+    private static readonly Rect2 BtnForgeCloseRect   = new(996f, 78f, 90f, 88f);
+    private static readonly Rect2 BtnForgeGemRect     = new(407f, 350f, 72f, 72f);
+    private static readonly Rect2 BtnForgeDoRect      = new(718f, 484f, 138f, 38f);
+    private const float ForgeCrystalSocketRadius      = 42f;
     private static readonly Vector2[] ForgeCrystalCenters =
     {
-        new(316f, 272f),
-        new(330f, 370f),
-        new(567f, 272f),
-        new(553f, 371f)
+        new(314f, 272f),
+        new(331f, 370f),
+        new(568f, 272f),
+        new(551f, 371f)
     };
     private static readonly Rect2 BtnForgeCrystalMinusRect = new(896f, 358f, 30f, 26f);
     private static readonly Rect2 BtnForgeCrystalPlusRect  = new(934f, 358f, 30f, 26f);
@@ -315,6 +364,10 @@ public partial class MainGame : Node2D
     private Texture2D? _iconMgFire;
     private Texture2D? _iconMgBlink;
     private Texture2D? _iconMgStar;
+    private Texture2D? _iconArPierce;
+    private Texture2D? _iconArFalcon;
+    private Texture2D? _iconArBlink;
+    private Texture2D? _iconArRain;
     private Texture2D? _iconPotHp;
     private Texture2D? _iconPotMp;
 
@@ -346,10 +399,34 @@ public partial class MainGame : Node2D
     private static readonly Rect2 BtnTitleKeybindRect = new(405f, 656f, 52f, 52f);
     private static readonly Rect2 BtnTitleMuteRect = new(824f, 658f, 50f, 50f);
     private static readonly Rect2 BtnTitleSwordsmanArch = new(146f, 206f, 300f, 396f);
+    private static readonly Rect2 BtnTitleArcherArch = new(490f, 206f, 300f, 396f);
     private static readonly Rect2 BtnTitleMageArch = new(834f, 206f, 300f, 396f);
+
+    public static string GetClassDisplayName(PlayerClass cls) => cls switch
+    {
+        PlayerClass.Mage   => "星灵法师",
+        PlayerClass.Archer => "追风神箭手",
+        _                  => "疾风剑圣"
+    };
+
+    public static PlayerClass CyclePlayerClass(PlayerClass cls, int step = 1)
+    {
+        PlayerClass[] order = { PlayerClass.Swordsman, PlayerClass.Archer, PlayerClass.Mage };
+        int idx = Array.IndexOf(order, cls);
+        if (idx < 0) idx = 0;
+        int next = (idx + step % order.Length + order.Length) % order.Length;
+        return order[next];
+    }
+
+    private Texture2D? GetHeroBaseSheet(PlayerClass cls) => cls switch
+    {
+        PlayerClass.Mage   => _sheetMage,
+        PlayerClass.Archer => _sheetArcher ?? _sheetSwordsman,
+        _                  => _sheetSwordsman
+    };
     private static readonly Rect2 BtnHudGearRect = new(682f, 10f, 40f, 40f);
     private static readonly Rect2 SettingsPanelRect = new(497f, 112f, 286f, 396f);
-    private static readonly Rect2 BtnSettingsCloseRect = new(747f, 124f, 28f, 28f);
+    private static readonly Rect2 BtnSettingsCloseRect = new(742f, 118f, 36f, 36f);
     private Rect2 GetTitleModeRect() => BtnTitleModeRect;
     private static Rect2 GetTitleP2ClassRect() => BtnTitleP2ClassRect;
     private static Rect2 GetBagGemSlotRect(int gi) => new(706f + (gi % 4) * 93f, 236f + (gi / 4) * 134f, 87f, 124f);
@@ -372,13 +449,28 @@ public partial class MainGame : Node2D
     private static readonly Rect2 BtnMapCloseRect     = new(1196f, 20f, 54f, 54f);
     private static readonly Rect2 BtnBagLoadoutSwapRect = new(510f, 155f, 94f, 24f);
     private static readonly Rect2 BtnForgeTab0ResetRect = new(864f, 484f, 76f, 38f);
-    private static readonly Rect2 BtnCodexCloseRect   = new(1010f, 118f, 56f, 56f);
+    private static Rect2 GetForgeGemSynthRect(Rect2 tileR) => new(tileR.End.X - 60f, tileR.Position.Y + 25f, 56f, 18f);
+    private bool IsSandboxUnlockButtonVisible =>
+        _demoRecordMode || _gearAuditMode || _combatAuditMode || _world.AllDifficultiesSandboxUnlocked || OS.GetEnvironment("SHENBING_SANDBOX") == "1";
+    private static Rect2 BtnCodexCloseRect => GetModalRubyCloseRect(new Rect2(148f, 66f, 984f, 588f));
     private static readonly Rect2 PetModalFrameRect   = new(114f, 22f, 1076f, 676f);
     private static readonly Rect2 LargeModalFrameRect = new(66f, 18f, 1148f, 684f);
-    private static Rect2 GetModalRubyCloseRect(Rect2 panel)
-        => new(panel.Position.X + panel.Size.X * 0.902f - 29f, panel.Position.Y + panel.Size.Y * 0.145f - 29f, 58f, 58f);
+    internal static Rect2 GetModalRubyCloseRect(Rect2 panel)
+    {
+        float cx = panel.Position.X + panel.Size.X * 0.935f;
+        float cy = panel.Position.Y + panel.Size.Y * 0.143f;
+        float w = MathF.Max(52f, panel.Size.X * 0.098f);
+        float h = MathF.Max(52f, panel.Size.Y * 0.144f);
+        return new Rect2(cx - w * 0.5f, cy - h * 0.5f, w, h);
+    }
+    private static Rect2 GetSaveSlotEmptyStartButtonRect(Rect2 slotCard) =>
+        new(slotCard.Position.X + 22f, slotCard.Position.Y + 164f, 146f, 32f);
+    private static readonly Rect2 BtnSaveHallP1ClassRect = new(340f, 108f, 174f, 28f);
+    private static readonly Rect2 BtnSaveHallModeRect    = new(522f, 108f, 152f, 28f);
+    private static readonly Rect2 BtnSaveHallP2ClassRect = new(682f, 108f, 174f, 28f);
     private static readonly Rect2 BtnForgeStripPrevRect = new(320f, 610f, 28f, 38f);
     private static readonly Rect2 BtnForgeStripNextRect = new(932f, 610f, 28f, 38f);
+    // OnboardingHintBannerRect superseded by FloatingGuideBannerRect in MainGame.GuideAndDock.cs
 
     // ─── Separated 3-Bar Bottom Combat HUD & Minimap Quick-Menu Helpers (Single Source of Truth) ───
     private const float HudBottomDockScale = 0.62f;
@@ -422,19 +514,15 @@ public partial class MainGame : Node2D
         return new Rect2(dock.Position.X + (54f + slotIndex * 82f) * s, dock.Position.Y + 38f * s, sz, sz);
     }
 
-    private Rect2 GetQuickDockTileRect(int idx)
-    {
-        bool hasBoss = _world.Enemies.Any(e => e.IsBoss && !e.Dead);
-        float trayY = hasBoss ? 226f : 148f;
-        const float tileW = 42f, tileH = 44f, gap = 3f;
-        float startX = 1268f - (6 * tileW + 5 * gap);
-        return new Rect2(startX + idx * (tileW + gap), trayY, tileW, tileH);
-    }
+    // Top-right QuickDock superseded by Bottom-Right Gold-Medallion System Dock in MainGame.GuideAndDock.cs
 
     // Sculpted Open-Grimoire Bag Modal (aligned pixel-perfect to 1280x720 ui_bag_panel.png)
     private static readonly Vector2 BagPanelPos = new(0f, 0f);
     private static readonly Vector2 BagPanelSize = new(1280f, 720f);
-    private static readonly Rect2 BtnBagCloseRect = new(1116f, 67f, 72f, 72f);
+    private static readonly Rect2 BtnBagCloseRect = new(1102f, 56f, 96f, 94f);
+    private static readonly Rect2 BtnBagMatGoForgeRect = new(944f, 526f, 126f, 24f);
+    private static readonly Rect2 BatchSellModalRect   = new(330f, 116f, 620f, 488f);
+    private static readonly Rect2 SingleConfirmModalRect = new(370f, 190f, 540f, 340f);
     private static Rect2 GetHeroSideBookmarkHitRect(int pi, int activePi, float panelLeftX, float topY)
     {
         float cardX = pi == activePi ? (panelLeftX - 99f) : (panelLeftX - 86f);
@@ -469,7 +557,7 @@ public partial class MainGame : Node2D
     private string _petAcquireBannerText = "";
     private string _petAcquireBannerLineId = "";
     private int _petAcquireBannerTicks = 0;
-    private static readonly Rect2 BtnPetCloseRect   = new(1055f, 91f, 58f, 58f);
+    private static Rect2 BtnPetCloseRect => GetModalRubyCloseRect(PetModalFrameRect);
     private bool _exitPortalLatched = false;
     private bool _stageFailAutoSaved = false;
 
@@ -554,8 +642,12 @@ public partial class MainGame : Node2D
         if (!classOk)
         {
             bool mageCan = EquipmentCatalog.CanClassWear(item, PlayerClass.Mage);
-            string shortTag = mageCan ? "限法" : "限剑";
-            string reqClass = mageCan ? "星灵法师" : "疾风剑圣";
+            bool archerCan = EquipmentCatalog.CanClassWear(item, PlayerClass.Archer);
+            bool swordCan = EquipmentCatalog.CanClassWear(item, PlayerClass.Swordsman);
+            string shortTag = (archerCan && swordCan) ? "限轻甲"
+                : (archerCan ? "限箭" : (mageCan ? "限法" : "限剑"));
+            string reqClass = (archerCan && swordCan) ? "剑圣/神箭手"
+                : (archerCan ? "追风神箭手" : (mageCan ? "星灵法师" : "疾风剑圣"));
             string detail = !levelOk
                 ? $"仅限 {reqClass} 穿戴（且需 Lv.{item.LevelReq}）"
                 : $"仅限 {reqClass} 穿戴";
@@ -578,7 +670,7 @@ public partial class MainGame : Node2D
         _ctxMenuItemUuid = null;
         ResetPotionTransientState();
         var vp = _world.Players[clamped];
-        string clsLabel = vp.Class == PlayerClass.Mage ? "星灵法师" : "疾风剑圣";
+        string clsLabel = GetClassDisplayName(vp.Class);
         int wearCnt = 0;
         for (int i = 0; i < _world.SharedInventory.Count; i++)
         {
@@ -590,13 +682,14 @@ public partial class MainGame : Node2D
         UpdateHoverItem();
         QueueRedraw();
     }
-    private int _keybindTab = 0; // 0 = 1P, 1 = 2P
+    private int _keybindTab = 0; // 0 = 1P, 1 = 2P, 2 = 系统与菜单
     private string? _rebindingActionId = null;
     private string _keyConfigPath = "";
-    private static readonly Rect2 BtnModalCloseRect = new(1072f, 88f, 60f, 60f);
-    private static readonly Rect2 BtnKbTabP1Rect = new(156f, 144f, 92f, 28f);
-    private static readonly Rect2 BtnKbTabP2Rect = new(256f, 144f, 92f, 28f);
-    private static readonly Rect2 BtnKbResetRect = new(944f, 144f, 106f, 28f);
+    private static Rect2 BtnModalCloseRect => GetModalRubyCloseRect(LargeModalFrameRect);
+    private static readonly Rect2 BtnKbTabP1Rect  = new(156f, 144f, 92f, 28f);
+    private static readonly Rect2 BtnKbTabP2Rect  = new(256f, 144f, 92f, 28f);
+    private static readonly Rect2 BtnKbTabSysRect = new(356f, 144f, 126f, 28f);
+    private static readonly Rect2 BtnKbResetRect  = new(944f, 144f, 106f, 28f);
     private static Rect2 GetKeybindRowBtnRect(float rx, float ry) => new(rx + 324f, ry + 4.5f, 120f, 30f);
     private int _bagSelectedIdx = 0;
     private int _bagPage = 0;
@@ -653,14 +746,18 @@ public partial class MainGame : Node2D
             Antialiasing = TextServer.FontAntialiasing.Gray
         };
 
+        TextureFilter = TextureFilterEnum.LinearWithMipmaps;
         _texSwordsman = LoadSprite("res://assets/sprites/hero_swordsman.png");
         _texMage = LoadSprite("res://assets/sprites/hero_mage.png");
-        _sheetSwordsman = LoadSprite("res://assets/sprites/hero_swordsman_sheet.png");
-        _sheetMage = LoadSprite("res://assets/sprites/hero_mage_sheet.png");
-        _baseSwordsmanImg = _sheetSwordsman?.GetImage();
-        _baseMageImg = _sheetMage?.GetImage();
-        _maskSwordsmanImg = LoadSprite("res://assets/sprites/hero_swordsman_mask.png")?.GetImage();
-        _maskMageImg = LoadSprite("res://assets/sprites/hero_mage_mask.png")?.GetImage();
+        _sheetSwordsman = LoadHeroMipmappedSheet("res://assets/sprites/hero_swordsman_sheet.png", out _baseSwordsmanImg);
+        _sheetMage = LoadHeroMipmappedSheet("res://assets/sprites/hero_mage_sheet.png", out _baseMageImg);
+        _sheetSwordsmanLoco = LoadHeroMipmappedSheet("res://assets/sprites/hero_swordsman_loco_sheet.png", out _baseSwordsmanLocoImg);
+        _sheetMageLoco = LoadHeroMipmappedSheet("res://assets/sprites/hero_mage_loco_sheet.png", out _baseMageLocoImg);
+        _maskSwordsmanImg = LoadRawImage("res://assets/sprites/hero_swordsman_mask.png");
+        _maskMageImg = LoadRawImage("res://assets/sprites/hero_mage_mask.png");
+        _maskSwordsmanLocoImg = LoadRawImage("res://assets/sprites/hero_swordsman_loco_mask.png");
+        _maskMageLocoImg = LoadRawImage("res://assets/sprites/hero_mage_loco_mask.png");
+        _vfxDoubleJumpRipple = LoadSprite("res://assets/sprites/vfx_double_jump_ripple.png");
         _texHelmetT1 = LoadSprite("res://assets/sprites/pd_helmet_t1_iron.png");
         _texHelmetT2 = LoadSprite("res://assets/sprites/pd_helmet_knight.png");
         _texHelmetT3 = LoadSprite("res://assets/sprites/pd_helmet_t3_horned.png");
@@ -701,8 +798,11 @@ public partial class MainGame : Node2D
             _texSpiritWaterForms[fi]  = LoadSprite($"res://assets/sprites/spirit_water_{fi + 1}.png")  ?? _texSpiritWater;
             _texSpiritDragonForms[fi]  = LoadSprite($"res://assets/sprites/spirit_dragon_{fi + 1}.png")       ?? _texSpiritDragonForms[0];
             _texSpiritTigerForms[fi]   = LoadSprite($"res://assets/sprites/spirit_tiger_{fi + 1}.png")        ?? _texSpiritTigerForms[0];
-            _texSpiritDragonSheets[fi] = LoadSprite($"res://assets/sprites/spirit_dragon_{fi + 1}_sheet.png") ?? _texSpiritDragonSheets[0];
-            _texSpiritTigerSheets[fi]  = LoadSprite($"res://assets/sprites/spirit_tiger_{fi + 1}_sheet.png")  ?? _texSpiritTigerSheets[0];
+            _texSpiritDragonSheets[fi] = LoadHeroMipmappedSheet($"res://assets/sprites/spirit_dragon_{fi + 1}_sheet.png", out _) ?? LoadSprite($"res://assets/sprites/spirit_dragon_{fi + 1}_sheet.png") ?? _texSpiritDragonSheets[0];
+            _texSpiritTigerSheets[fi]  = LoadHeroMipmappedSheet($"res://assets/sprites/spirit_tiger_{fi + 1}_sheet.png", out _)  ?? LoadSprite($"res://assets/sprites/spirit_tiger_{fi + 1}_sheet.png")  ?? _texSpiritTigerSheets[0];
+            _texSpiritStoneSheets[fi]  = LoadHeroMipmappedSheet($"res://assets/sprites/spirit_stone_{fi + 1}_sheet.png", out _)  ?? LoadSprite($"res://assets/sprites/spirit_stone_{fi + 1}_sheet.png")  ?? _texSpiritStoneSheets[0];
+            _texSpiritMoonSheets[fi]   = LoadHeroMipmappedSheet($"res://assets/sprites/spirit_moon_{fi + 1}_sheet.png", out _)   ?? LoadSprite($"res://assets/sprites/spirit_moon_{fi + 1}_sheet.png")   ?? _texSpiritMoonSheets[0];
+            _texSpiritWaterSheets[fi]  = LoadHeroMipmappedSheet($"res://assets/sprites/spirit_water_{fi + 1}_sheet.png", out _)  ?? LoadSprite($"res://assets/sprites/spirit_water_{fi + 1}_sheet.png")  ?? _texSpiritWaterSheets[0];
             _texSpiritStoneHurtForms[fi] = LoadSprite($"res://assets/sprites/spirit_stone_{fi + 1}_hurt.png") ?? _texSpiritStoneForms[fi];
             _texSpiritMoonHurtForms[fi]  = LoadSprite($"res://assets/sprites/spirit_moon_{fi + 1}_hurt.png")  ?? _texSpiritMoonForms[fi];
             _texSpiritWaterHurtForms[fi] = LoadSprite($"res://assets/sprites/spirit_water_{fi + 1}_hurt.png") ?? _texSpiritWaterForms[fi];
@@ -783,7 +883,10 @@ public partial class MainGame : Node2D
         _texUiPetHud = LoadSprite("res://assets/sprites/ui_hud_pet_panel.png");
         _texUiBossHud = LoadSprite("res://assets/sprites/ui_hud_boss_panel.png");
         LoadPotionUiAssets();
+        LoadGuideAndDockTextures();
         LoadFusionAssets();
+        LoadBossFluidityAssets();
+        LoadSwordsmanUltimateAssets();
         _texUiWorldMap = null; // retired draft asset; active world map uses _texUiWorldMapScroll
         _texUiWorldMapScroll = LoadSprite("res://assets/sprites/ui_world_map_scroll.png");
         _texUiMapDiffClasp = LoadSprite("res://assets/sprites/ui_map_difficulty_clasp.png");
@@ -800,10 +903,33 @@ public partial class MainGame : Node2D
         _iconSwWhirl = LoadSprite("res://assets/sprites/icon_sw_whirlwind.png");
         _iconSwThrust = LoadSprite("res://assets/sprites/icon_sw_thrust.png");
         _iconSwEarth = LoadSprite("res://assets/sprites/icon_sw_earth_shatter.png");
+        _texArcher = LoadSprite("res://assets/sprites/hero_archer.png");
+        _sheetArcher = LoadHeroMipmappedSheet("res://assets/sprites/hero_archer_sheet.png", out _baseArcherImg);
+        _sheetArcherLoco = LoadHeroMipmappedSheet("res://assets/sprites/hero_archer_loco_sheet.png", out _baseArcherLocoImg);
+        _maskArcherImg = LoadSprite("res://assets/sprites/hero_archer_mask.png")?.GetImage();
+        _maskArcherLocoImg = LoadSprite("res://assets/sprites/hero_archer_loco_mask.png")?.GetImage();
+        PrewarmBaseHeroRedBodyAuras();
+        _texWpBowSwift = LoadSprite("res://assets/sprites/wp_bow_swift.png");
+        _texWpBowHawkeye = LoadSprite("res://assets/sprites/wp_bow_hawkeye.png");
+        _texWpBowWarbow = LoadSprite("res://assets/sprites/wp_bow_warbow.png");
+        _texWpArrowBodkin = LoadSprite("res://assets/sprites/wp_arrow_bodkin.png");
+        _texWpArrowSerrated = LoadSprite("res://assets/sprites/wp_arrow_serrated.png");
+        _texWpArrowGale = LoadSprite("res://assets/sprites/wp_arrow_gale.png");
+        _texEqQuiver = LoadSprite("res://assets/sprites/eq_talisman_quiver.png");
+        _vfxArFistSmash = LoadSprite("res://assets/sprites/vfx_ar_fist_smash.png");
+        _vfxArSpiralArrow = LoadSprite("res://assets/sprites/vfx_ar_spiral_arrow.png");
+        _vfxArFalconBolt = LoadSprite("res://assets/sprites/vfx_ar_falcon_bolt.png");
+        _vfxArWindVortex = LoadSprite("res://assets/sprites/vfx_ar_wind_vortex.png");
+        _vfxArRainArrow = LoadSprite("res://assets/sprites/vfx_ar_rain_arrow.png");
+
         _iconMgSpike = LoadSprite("res://assets/sprites/icon_mg_earth_spike.png");
         _iconMgFire = LoadSprite("res://assets/sprites/icon_mg_fire_pillar.png");
         _iconMgBlink = LoadSprite("res://assets/sprites/icon_mg_blink.png");
         _iconMgStar = LoadSprite("res://assets/sprites/icon_mg_star_wheel.png");
+        _iconArPierce = LoadSprite("res://assets/sprites/icon_ar_piercing_shot.png");
+        _iconArFalcon = LoadSprite("res://assets/sprites/icon_ar_falcon_gale.png");
+        _iconArBlink = LoadSprite("res://assets/sprites/icon_ar_feather_blink.png");
+        _iconArRain = LoadSprite("res://assets/sprites/icon_ar_arrow_rain.png");
         _iconPotHp = LoadSprite("res://assets/sprites/icon_potion_hp.png");
         _iconPotMp = LoadSprite("res://assets/sprites/icon_potion_mp.png");
 
@@ -838,7 +964,8 @@ public partial class MainGame : Node2D
         {
             "slash", "heavy_slash", "earth_shatter", "magic_cast", "blink",
             "hit", "crit", "block", "pickup_coin", "pickup_loot",
-            "heal", "levelup", "forge_ok", "forge_fail", "ui_click"
+            "heal", "levelup", "forge_ok", "forge_fail", "ui_click",
+            "bow_twang", "arrow_pierce", "falcon_cast"
         };
         foreach (var k in sfxKeys)
         {
@@ -936,7 +1063,7 @@ public partial class MainGame : Node2D
             if (_slotPeeks[s - 1] != null && !_hasLocalSave)
             {
                 _hasLocalSave = true;
-                _saveSummary = _saveManager.TryPeekSummary("standard", s) ?? $"存档{s}可用";
+                _saveSummary = SaveManager.FormatSaveSummary(_slotPeeks[s - 1]!);
             }
         }
     }
@@ -984,7 +1111,7 @@ public partial class MainGame : Node2D
                 string tag = isAuto ? $"自动保存至【存档{_activeSaveSlot}】" : $"已保存至【存档{_activeSaveSlot}】";
                 ShowToast($"{tag} · 金币 {_world.SharedGold}G", new Color("#4ade80"));
             }
-            else if (_toastTicks <= 0)
+            else if (_toastTicks <= 0 && (_world.IsSafeTown || _world.StageCleared || _mode != ScreenMode.Playing))
             {
                 _toastText = $"已自动保存 · 存档 {_activeSaveSlot}";
                 _toastColor = new Color("#86efac");
@@ -1011,10 +1138,19 @@ public partial class MainGame : Node2D
         SaveGameToSlot(_activeSaveSlot, isAuto, silent: false);
     }
 
+    private bool IsInActiveWildCombat =>
+        _mode == ScreenMode.Playing && !_world.IsSafeTown && !_world.StageCleared &&
+        _world.AliveEnemyCount > 0 && !_settingsMenuOpen && !_guideCompendiumOpen && !_updateModalOpen;
+
     private void FlushPendingAutoSave(bool force = false)
     {
         if (_autoSaveDebounceTicks <= 0) return;
         if (!force && _mode != ScreenMode.Playing) return;
+        if (!force && IsInActiveWildCombat)
+        {
+            _autoSaveDebounceTicks = 1; // Defer disk write until wave/stage clears or modal opens!
+            return;
+        }
         _autoSaveDebounceTicks = 0;
         if (_activeSaveSlot > 0 && _world.Players.Count > 0 && !_demoRecordMode && !_gearAuditMode && !_combatAuditMode)
             SaveGameToSlot(_activeSaveSlot, isAuto: true, silent: true);
@@ -1065,9 +1201,11 @@ public partial class MainGame : Node2D
         _attackAnimTicks.Clear();
         _attackAnimMaxTicks.Clear();
         _walkPhase.Clear();
+        _prevWalkPhase.Clear();
+        _heroLeanRad.Clear();
         _walkStopGraceTicks.Clear();
         _petMovingState.Clear();
-        _prevEnemyPos.Clear();
+        _prevEnemyPos.Clear(); _bossAnimStates.Clear();
         _prevPetPos.Clear();
         _prevProjPos.Clear();
         _prevOrbPos.Clear();
@@ -1132,7 +1270,8 @@ public partial class MainGame : Node2D
         _bagPage = 0;
         _shopSelectedGodUuid = null;
         ResetBagTransientState();
-        _world = new SimulationWorld();
+        ulong loadSeed = (_demoRecordMode || _gearAuditMode || _combatAuditMode) ? 0x5EED_2026_1222UL : CreateLiveSessionSeed();
+        _world = new SimulationWorld(loadSeed);
         _world.ApplySaveData(data);
         _coopMode = _world.Players.Count > 1;
         _selectedClass = _world.Players[0].Class;
@@ -1154,6 +1293,64 @@ public partial class MainGame : Node2D
     }
 
     private void LoadGameNow() => OpenSaveLoadModal(_mode == ScreenMode.Title ? ScreenMode.Title : ScreenMode.Playing);
+
+    private static Image? LoadRawImage(string resPath)
+    {
+        string absPath = ProjectSettings.GlobalizePath(resPath);
+        if (System.IO.File.Exists(absPath))
+        {
+            var img = Image.LoadFromFile(absPath);
+            if (img != null && !img.IsEmpty())
+            {
+                if (img.GetFormat() != Image.Format.Rgba8)
+                    img.Convert(Image.Format.Rgba8);
+                return img;
+            }
+        }
+        if (global::Godot.FileAccess.FileExists(resPath))
+        {
+            byte[] bytes = global::Godot.FileAccess.GetFileAsBytes(resPath);
+            if (bytes != null && bytes.Length > 0)
+            {
+                var pckImg = new Image();
+                if (pckImg.LoadPngFromBuffer(bytes) == Error.Ok && !pckImg.IsEmpty())
+                {
+                    if (pckImg.GetFormat() != Image.Format.Rgba8)
+                        pckImg.Convert(Image.Format.Rgba8);
+                    return pckImg;
+                }
+            }
+        }
+        if (ResourceLoader.Exists(resPath))
+        {
+            var raw = GD.Load<Texture2D>(resPath)?.GetImage();
+            if (raw != null && !raw.IsEmpty())
+            {
+                var dup = (Image)raw.Duplicate();
+                if (dup.HasMipmaps()) dup.ClearMipmaps();
+                if (dup.GetFormat() != Image.Format.Rgba8)
+                    dup.Convert(Image.Format.Rgba8);
+                return dup;
+            }
+        }
+        return null;
+    }
+
+    private static Texture2D CreateMipmappedHeroTexture(Image unmipmappedRgba8)
+    {
+        var mipImg = (Image)unmipmappedRgba8.Duplicate();
+        if (mipImg.GetFormat() != Image.Format.Rgba8)
+            mipImg.Convert(Image.Format.Rgba8);
+        mipImg.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(mipImg);
+    }
+
+    private static Texture2D? LoadHeroMipmappedSheet(string resPath, out Image? rawUnmipmappedImg)
+    {
+        rawUnmipmappedImg = LoadRawImage(resPath);
+        if (rawUnmipmappedImg == null) return LoadSprite(resPath);
+        return CreateMipmappedHeroTexture(rawUnmipmappedImg);
+    }
 
     private static Texture2D? LoadSprite(string resPath)
     {
@@ -1188,14 +1385,20 @@ public partial class MainGame : Node2D
         return 1f + c3 * MathF.Pow(t - 1f, 3f) + c1 * MathF.Pow(t - 1f, 2f);
     }
 
-    private void StartNewGame()
+    private void StartNewGame(int forcedSlot = 0)
     {
-        _world = new SimulationWorld();
-        _world.AddPlayer(_selectedClass, _selectedClass == PlayerClass.Mage ? "奥术法师" : "疾风剑圣");
+        // Preserve any active in-progress session before starting a fresh adventure in another slot!
+        if (forcedSlot > 0 && _modalReturnMode == ScreenMode.Playing && _world.Players.Count > 0 && _activeSaveSlot > 0 && _activeSaveSlot != forcedSlot)
+        {
+            SaveGameToSlot(_activeSaveSlot, isAuto: true, silent: true);
+        }
+        ulong newSeed = (_demoRecordMode || _gearAuditMode || _combatAuditMode) ? 0x5EED_2026_1222UL : CreateLiveSessionSeed();
+        _world = new SimulationWorld(newSeed);
+        _world.AddPlayer(_selectedClass, GetClassDisplayName(_selectedClass));
         if (_coopMode)
         {
             var p2Cls = _selectedP2Class;
-            _world.AddPlayer(p2Cls, p2Cls == PlayerClass.Mage ? "2P·星灵法师" : "2P·圣盾剑士");
+            _world.AddPlayer(p2Cls, $"2P·{GetClassDisplayName(p2Cls)}");
         }
         _world.LoadChapter(0);
         _bagSelectedIdx = 0;
@@ -1215,20 +1418,36 @@ public partial class MainGame : Node2D
         _camX = 0f;
         _simRenderSec = 0f;
         ResetPresentationFx();
-        // Pick first empty save slot (1..10); if all 10 slots are occupied, set 0 so auto-save never overwrites Slot 1!
-        int freeSlot = 0;
-        for (int s = 1; s <= SaveManager.MaxSlots; s++)
+        int freeSlot = forcedSlot > 0 ? Math.Clamp(forcedSlot, 1, SaveManager.MaxSlots) : 0;
+        if (freeSlot == 0)
         {
-            if (!_saveManager.HasSave("standard", s)) { freeSlot = s; break; }
+            for (int s = 1; s <= SaveManager.MaxSlots; s++)
+            {
+                if (!_saveManager.HasSave("standard", s)) { freeSlot = s; break; }
+            }
         }
         _activeSaveSlot = freeSlot;
         _autoSaveDebounceTicks = 0;
         _periodicAutoSaveTimerSec = 0.0;
         _input.ResetState();
         _stageClearAutoSaved = false;
+        _world.IsPaused = false;
+        _settingsMenuOpen = false;
+        _guideCompendiumOpen = false;
+        _guidePage = 0;
+        if (!_demoRecordMode && !_gearAuditMode && !_combatAuditMode)
+            _onboardingHintDismissed = false;
         _mode = ScreenMode.Playing;
         if (_activeSaveSlot > 0 && !_demoRecordMode && !_gearAuditMode && !_combatAuditMode)
+        {
             SaveGameToSlot(_activeSaveSlot, isAuto: true, silent: true);
+            if (forcedSlot > 0)
+            {
+                string clsTxt = GetClassDisplayName(_selectedClass);
+                string modeTxt = _coopMode ? "2P双人" : "1P单人";
+                ShowToast($"★ 已在【存档 {forcedSlot}】开启新冒险（{clsTxt} · {modeTxt}）", new Color("#4ade80"));
+            }
+        }
         else if (_activeSaveSlot == 0 && !_demoRecordMode && !_gearAuditMode && !_combatAuditMode)
             ShowToast("提示：10个存档槽已满，按 [F9] 清空任一旧档即可自动开启保存", new Color("#fde047"));
         PlaySfx("ui_click", 0f, -4f, 0);
@@ -1275,10 +1494,63 @@ public partial class MainGame : Node2D
                 _input.NotifyKeyEvent(pk, playIk.Pressed);
         }
 
+        if (@event is InputEventMouseButton rmbForge && rmbForge.Pressed && rmbForge.ButtonIndex == MouseButton.Right && _mode == ScreenMode.ForgeModal)
+        {
+            Vector2 fmp = EventMouseToCanvas(rmbForge);
+            _mousePos = fmp;
+            if (_resetModalItemUuid != null)
+            {
+                _resetModalItemUuid = null;
+                PlaySfx("ui_click", 0f, -5f, 0);
+                QueueRedraw();
+                return;
+            }
+            if (ForgeMainSocketRect.HasPoint(fmp))
+            {
+                var ft = GetForgeTargetItem();
+                if (ft != null && (ft.EnhanceLevel > 0 || ft.SocketedGems.Count > 0))
+                {
+                    OpenResetModalForItem(ft);
+                    PlaySfx("ui_click", 0f, -5f, 0);
+                }
+                else
+                {
+                    _forgeMessage = ft != null ? $"【{ft.Name}】当前未强化且未镶嵌宝石，无需重置" : "请先在底部装备栏选择一件装备";
+                    PlaySfx("forge_fail", 0f, -5f, 0);
+                }
+                QueueRedraw();
+                return;
+            }
+            int rPageBase = (_bagSelectedIdx / 7) * 7;
+            for (int si = 0; si < 7; si++)
+            {
+                Rect2 sr = new(ForgeSlotXs[si], 598f, 62f, 62f);
+                int idx = rPageBase + si;
+                if (idx < _world.SharedInventory.Count && sr.HasPoint(fmp))
+                {
+                    _bagSelectedIdx = idx;
+                    var it = _world.SharedInventory[idx];
+                    if (it.EnhanceLevel > 0 || it.SocketedGems.Count > 0)
+                    {
+                        OpenResetModalForItem(it);
+                        PlaySfx("ui_click", 0f, -5f, 0);
+                    }
+                    else
+                    {
+                        _forgeMessage = $"已选中【{it.Name}】（未强化/未嵌宝石，无需重置）";
+                        PlaySfx("ui_click", 0f, -5f, 0);
+                    }
+                    QueueRedraw();
+                    return;
+                }
+            }
+            return;
+        }
         if (@event is InputEventMouseButton rmbPet && rmbPet.Pressed && rmbPet.ButtonIndex == MouseButton.Right && _mode == ScreenMode.PetModal)
         {
             if (_petReleaseConfirmOpen) return;
-            Vector2 rmp = rmbPet.Position;
+            Vector2 rmp = EventMouseToCanvas(rmbPet);
+            _mousePos = rmp;
             int rpStart = _petBagPage * 16;
             for (int i = 0; i < 16; i++)
             {
@@ -1299,20 +1571,24 @@ public partial class MainGame : Node2D
         }
         if (@event is InputEventMouseButton mbGlobal && mbGlobal.ButtonIndex == MouseButton.Left && mbGlobal.Pressed)
         {
-            Vector2 mp = mbGlobal.Position;
+            Vector2 mp = EventMouseToCanvas(mbGlobal);
+            _mousePos = mp;
             if (_mode == ScreenMode.Title)
             {
                 if (BtnTitleUpdateRect.HasPoint(mp)) { OpenUpdateModal(); return; }
                 if (GetTitleModeRect().HasPoint(mp)) { _coopMode = !_coopMode; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
-                if (_coopMode && GetTitleP2ClassRect().HasPoint(mp)) { _selectedP2Class = _selectedP2Class == PlayerClass.Mage ? PlayerClass.Swordsman : PlayerClass.Mage; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                if (_coopMode && GetTitleP2ClassRect().HasPoint(mp)) { _selectedP2Class = CyclePlayerClass(_selectedP2Class, 1); PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
                 if (BtnTitleStartRect.HasPoint(mp)) { StartNewGame(); return; }
                 if (BtnTitleLoadRect.HasPoint(mp)) { OpenSaveLoadModal(ScreenMode.Title); return; }
                 if (BtnTitleKeybindRect.HasPoint(mp)) { OpenKeybindModal(ScreenMode.Title); return; }
                 if (BtnTitleMuteRect.HasPoint(mp)) { ToggleAudioMute(); return; }
                 if (BtnTitleSwordsmanArch.HasPoint(mp)) { _selectedClass = PlayerClass.Swordsman; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                if (BtnTitleArcherArch.HasPoint(mp)) { _selectedClass = PlayerClass.Archer; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
                 if (BtnTitleMageArch.HasPoint(mp)) { _selectedClass = PlayerClass.Mage; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
                 return;
             }
+            if (_guideCompendiumOpen && HandleAdventureGuideCompendiumClick(mp))
+                return;
             if (_mode == ScreenMode.ShopModal)
             {
                 HandleShopModalClick(mp);
@@ -1487,7 +1763,15 @@ public partial class MainGame : Node2D
                 for (int i = 0; i < 16; i++)
                 {
                     int idx = pStart + i;
-                    if (idx < _world.SharedOwnedSpirits.Count && GetPetCellRect(i).HasPoint(mp))
+                    if (!GetPetCellRect(i).HasPoint(mp)) continue;
+                    if (idx >= _world.SharedOwnedSpirits.Count)
+                    {
+                        ShowToast("空宠物槽位：第2/4/12关首领 50% 概率掉落宠物，或前往商店[灵宠]页兑换", new Color("#fde047"));
+                        PlaySfx("ui_click", 0f, -6f, 0);
+                        QueueRedraw();
+                        return;
+                    }
+                    if (idx < _world.SharedOwnedSpirits.Count)
                     {
                         var clickedSp = _world.SharedOwnedSpirits[idx];
                         _petSelectedIdx = idx;
@@ -1548,7 +1832,8 @@ public partial class MainGame : Node2D
                     }
                     if (BtnPetFeedExpRect.HasPoint(mp))
                     {
-                        bool useCrystalFallback = _world.SpiritEnergy < 45 && (_world.LowCrystals > 0 || _world.MidCrystals > 0 || _world.HighCrystals > 0);
+                        int reqEnergy = selSp.Level < 10 ? 45 : (selSp.Level < 20 ? 75 : 110);
+                        bool useCrystalFallback = _world.SpiritEnergy < reqEnergy && (_world.LowCrystals > 0 || _world.MidCrystals > 0 || _world.HighCrystals > 0);
                         var feedRes = _world.FeedSpiritExp(selSp.Id, useCrystalFallback);
                         if (feedRes.Ok) MarkAutoSaveDirty();
                         ShowToast(feedRes.Message, feedRes.Ok ? new Color("#86efac") : new Color("#fca5a5"));
@@ -1583,11 +1868,34 @@ public partial class MainGame : Node2D
                     }
                     if (BtnPetReleaseRect.HasPoint(mp))
                     {
-                        OpenPetReleaseConfirm(new[] { selSp.Id });
-                        PlaySfx("ui_click", 0f, -5f, 0);
+                        bool deployedAnywhere = _world.Players.Any(pl => pl.ActiveSpirit?.Id == selSp.Id);
+                        if (deployedAnywhere)
+                        {
+                            ShowToast($"【{selSp.Name}】正在出战保护中，请先点击「召回休息」再放生", new Color("#fca5a5"));
+                            PlaySfx("forge_fail", 0f, -5f, 0);
+                        }
+                        else
+                        {
+                            OpenPetReleaseConfirm(new[] { selSp.Id });
+                            PlaySfx("ui_click", 0f, -5f, 0);
+                        }
                         QueueRedraw();
                         return;
                     }
+                }
+                bool onPetHeroSideTab = _world.Players.Count > 1 &&
+                    (GetHeroSideBookmarkHitRect(0, vpi, 134f, 150f).HasPoint(mp) || GetHeroSideBookmarkHitRect(1, vpi, 134f, 150f).HasPoint(mp));
+                if (!PetModalFrameRect.HasPoint(mp) && !onPetHeroSideTab)
+                {
+                    _petReleaseConfirmOpen = false;
+                    _petReleaseConfirmIds.Clear();
+                    _petReleaseSelectMode = false;
+                    _petReleaseSelectedIds.Clear();
+                    _petCtxSpiritId = null;
+                    _mode = _petReturnMode;
+                    if (_mode == ScreenMode.Playing) _world.IsPaused = false;
+                    PlaySfx("ui_click", 0f, -5f, 0);
+                    QueueRedraw();
                 }
                 return;
             }
@@ -1614,8 +1922,8 @@ public partial class MainGame : Node2D
                         QueueRedraw();
                         return;
                     }
-                    Rect2 delCloseR = new(854f, 222f, 40f, 40f);
                     Rect2 delBox = new(370f, 190f, 540f, 340f);
+                    Rect2 delCloseR = GetModalRubyCloseRect(delBox);
                     if (BtnSaveDelConfirmCancelRect.HasPoint(mp) || BtnModalCloseRect.HasPoint(mp) || delCloseR.HasPoint(mp) || !delBox.HasPoint(mp))
                     {
                         _saveDeleteConfirmSlot = 0;
@@ -1625,10 +1933,32 @@ public partial class MainGame : Node2D
                     }
                     return;
                 }
-                if (BtnModalCloseRect.HasPoint(mp) || GetModalRubyCloseRect(LargeModalFrameRect).HasPoint(mp))
+                if (GetModalRubyCloseRect(LargeModalFrameRect).HasPoint(mp) || !LargeModalFrameRect.HasPoint(mp))
                 {
                     _mode = _modalReturnMode;
                     if (_mode == ScreenMode.Playing) _world.IsPaused = false;
+                    PlaySfx("ui_click", 0f, -5f, 0);
+                    QueueRedraw();
+                    return;
+                }
+                // Quick New-Game Class & 1P/2P Mode switches right inside Save/Load Hall!
+                if (BtnSaveHallP1ClassRect.HasPoint(mp))
+                {
+                    _selectedClass = CyclePlayerClass(_selectedClass, 1);
+                    PlaySfx("ui_click", 0f, -5f, 0);
+                    QueueRedraw();
+                    return;
+                }
+                if (BtnSaveHallModeRect.HasPoint(mp))
+                {
+                    _coopMode = !_coopMode;
+                    PlaySfx("ui_click", 0f, -5f, 0);
+                    QueueRedraw();
+                    return;
+                }
+                if (_coopMode && BtnSaveHallP2ClassRect.HasPoint(mp))
+                {
+                    _selectedP2Class = CyclePlayerClass(_selectedP2Class, 1);
                     PlaySfx("ui_click", 0f, -5f, 0);
                     QueueRedraw();
                     return;
@@ -1641,16 +1971,23 @@ public partial class MainGame : Node2D
                         OpenUpdateModal();
                         return;
                     }
-                    if (_slotPeeks[s - 1] != null && btnLoad.HasPoint(mp))
+                    if ((_slotPeeks[s - 1] != null || _slotCorrupt[s - 1]) && btnDel.HasPoint(mp))
+                    {
+                        _saveDeleteConfirmSlot = s;
+                        PlaySfx("ui_click", 0f, -5f, 0);
+                        QueueRedraw();
+                        return;
+                    }
+                    if (_slotPeeks[s - 1] != null && (btnLoad.HasPoint(mp) || (slotCardRect.HasPoint(mp) && !btnDel.Grow(4f).HasPoint(mp))))
                     {
                         LoadGameFromSlot(s);
                         QueueRedraw();
                         return;
                     }
-                    if ((_slotPeeks[s - 1] != null || _slotCorrupt[s - 1]) && btnDel.HasPoint(mp))
+                    if (_slotPeeks[s - 1] == null && !_slotCorrupt[s - 1] && !_slotNewerVersion[s - 1] &&
+                        (GetSaveSlotEmptyStartButtonRect(slotCardRect).HasPoint(mp) || slotCardRect.HasPoint(mp)))
                     {
-                        _saveDeleteConfirmSlot = s;
-                        PlaySfx("ui_click", 0f, -5f, 0);
+                        StartNewGame(forcedSlot: s);
                         QueueRedraw();
                         return;
                     }
@@ -1659,7 +1996,7 @@ public partial class MainGame : Node2D
             }
             if (_mode == ScreenMode.KeybindModal)
             {
-                if (BtnModalCloseRect.HasPoint(mp) || GetModalRubyCloseRect(LargeModalFrameRect).HasPoint(mp))
+                if (GetModalRubyCloseRect(LargeModalFrameRect).HasPoint(mp) || !LargeModalFrameRect.HasPoint(mp))
                 {
                     _rebindingActionId = null;
                     _mode = _modalReturnMode;
@@ -1668,19 +2005,20 @@ public partial class MainGame : Node2D
                     QueueRedraw();
                     return;
                 }
-                if (BtnKbTabP1Rect.HasPoint(mp)) { _keybindTab = 0; _rebindingActionId = null; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
-                if (BtnKbTabP2Rect.HasPoint(mp)) { _keybindTab = 1; _rebindingActionId = null; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                if (BtnKbTabP1Rect.HasPoint(mp))  { _keybindTab = 0; _rebindingActionId = null; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                if (BtnKbTabP2Rect.HasPoint(mp))  { _keybindTab = 1; _rebindingActionId = null; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                if (BtnKbTabSysRect.HasPoint(mp)) { _keybindTab = 2; _rebindingActionId = null; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
                 if (BtnKbResetRect.HasPoint(mp))
                 {
                     _input.ResetDefaults();
                     _input.SaveToFile(_keyConfigPath);
                     _rebindingActionId = null;
                     PlaySfx("pickup_loot", 0f, -5f, 0);
-                    ShowToast("已恢复全部默认键位！", new Color("#fde047"));
+                    ShowToast("已恢复全部默认键位（地图与界面按键指示已实时同步）！", new Color("#fde047"));
                     QueueRedraw();
                     return;
                 }
-                var specs = _keybindTab == 0 ? InputRouter.P1Specs : InputRouter.P2Specs;
+                var specs = _keybindTab == 0 ? InputRouter.P1Specs : (_keybindTab == 1 ? InputRouter.P2Specs : InputRouter.MenuTabSpecs);
                 for (int i = 0; i < specs.Length; i++)
                 {
                     Rect2 rowR = GetKeybindRowRect(i, specs.Length);
@@ -1700,7 +2038,7 @@ public partial class MainGame : Node2D
             {
                 if (_world.StageFailed)
                 {
-                    Rect2 failCloseSeal = new(854f, 222f, 40f, 40f);
+                    Rect2 failCloseSeal = GetModalRubyCloseRect(new Rect2(370f, 190f, 540f, 340f));
                     if (BtnFailRetryRect.HasPoint(mp))
                     {
                         _world.IsPaused = false;
@@ -1743,7 +2081,7 @@ public partial class MainGame : Node2D
                     {
                         for (int si = 0; si < 4; si++)
                         {
-                            if (pl.SkillLevels[si] >= 5) continue;
+                            if (!SimulationWorld.IsSkillUnlocked(pl, si) || pl.SkillLevels[si] >= 5) continue;
                             if (GetHudDualSkillUpgradeRect(pi, si).HasPoint(mp))
                             {
                                 var res = _world.UpgradeSkill(pi, si);
@@ -1768,28 +2106,9 @@ public partial class MainGame : Node2D
                         }
                     }
                 }
-                // Top-right Minimap Quick-Access Toolbar (0=商店, 1=背包, 2=宠物, 3=地图, 4=按键, 5=读档)
-                if (!_settingsMenuOpen)
-                {
-                    if (GetQuickDockTileRect(0).HasPoint(mp)) { OpenShopModal(); return; }
-                    if (GetQuickDockTileRect(1).HasPoint(mp))
-                    {
-                        _settingsMenuOpen = false;
-                        _mode = ScreenMode.BagModal;
-                        _world.IsPaused = true;
-                        _bagViewPlayer = Math.Clamp(_bagViewPlayer, 0, Math.Max(0, _world.Players.Count - 1));
-                        _bagMessage = DefaultBagGuideMsg;
-                        _bagSelectedIdx = Math.Clamp(_bagSelectedIdx, 0, Math.Max(0, _world.SharedInventory.Count - 1));
-                        _bagPage = Math.Clamp(_bagPage, 0, SimulationWorld.TotalBagPages - 1);
-                        PlaySfx("ui_click", 0f, -5f, 0);
-                        QueueRedraw();
-                        return;
-                    }
-                    if (GetQuickDockTileRect(2).HasPoint(mp)) { OpenPetModal(ScreenMode.Playing, 0); return; }
-                    if (GetQuickDockTileRect(3).HasPoint(mp)) { _settingsMenuOpen = false; _mode = ScreenMode.WorldMapModal; _world.IsPaused = true; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
-                    if (GetQuickDockTileRect(4).HasPoint(mp)) { OpenKeybindModal(ScreenMode.Playing); return; }
-                    if (GetQuickDockTileRect(5).HasPoint(mp)) { OpenSaveLoadModal(ScreenMode.Playing); return; }
-                }
+                // Bottom-Right Sculpted Gold-Medallion RPG System Dock (0=商店, 1=背包, 2=宠物, 3=地图, 4=按键, 5=存档, 6=指南)
+                if (!_settingsMenuOpen && HandleBottomRightSystemDockClick(mp, isWorldMap: false))
+                    return;
 
                 if (!_settingsMenuOpen)
                 {
@@ -1878,42 +2197,42 @@ public partial class MainGame : Node2D
                             PlaySfx("ui_click", 0f, -4f, 0);
                             ShowToast(_world.InfinitePetRevive ? "宠物无限复活：已开启（倒地化作魂茧4秒重生）" : "宠物无限复活：已关闭（阵亡后休眠至本关结束）",
                                 _world.InfinitePetRevive ? new Color("#c084fc") : new Color("#fb923c"));
-                            QueueRedraw();
                         }
+                        else
+                        {
+                            PlaySfx("forge_fail", 0f, -5f, 0);
+                            ShowToast("请先开启上方「宠物生存模式」，再切换宠物无限复活", new Color("#fde047"));
+                        }
+                        QueueRedraw();
                         return;
                     }
                     if (!SettingsPanelRect.HasPoint(mp)) { _settingsMenuOpen = false; _world.IsPaused = false; _input.ResetState(); QueueRedraw(); }
                 }
                 else
                 {
-                    if (!_onboardingHintDismissed && _world.CurrentChapter <= 1)
-                    {
-                        Rect2 hintR = new(392f, 594f, 496f, 28f);
-                        if (hintR.HasPoint(mp))
-                        {
-                            _onboardingHintDismissed = true;
-                            PlaySfx("ui_click", 0f, -6f, 0);
-                            QueueRedraw();
-                            return;
-                        }
-                    }
+                    if (HandleFloatingOnboardingGuideClick(mp))
+                        return;
                     if (_world.IsSafeTown)
                     {
                         float wx = mp.X + _camX;
-                        if (wx >= 445f && wx <= 595f && mp.Y >= SimulationWorld.GroundY - 195f && mp.Y <= SimulationWorld.GroundY + 10f)
+                        if (MathF.Abs(wx - VillageShopCenterX) <= 92f && mp.Y >= SimulationWorld.GroundY - 205f && mp.Y <= SimulationWorld.GroundY + 12f)
                         {
+                            OpenShopModal(ScreenMode.Playing);
+                            return;
+                        }
+                        if (MathF.Abs(wx - VillageSmithCenterX) <= 92f && mp.Y >= SimulationWorld.GroundY - 205f && mp.Y <= SimulationWorld.GroundY + 12f)
+                        {
+                            _forgeReturnMode = ScreenMode.Playing;
                             _mode = ScreenMode.ForgeModal;
                             _world.IsPaused = true;
+                            _forgeMessage = $"按 [Enter] 强化当前武器，按 [L] 切换幸运宝石，按 [{_input.GetKeyLabel("sys_interact")}/Esc] 返回";
                             PlaySfx("ui_click", 0f, -4f, 0);
                             QueueRedraw();
                             return;
                         }
-                        if (wx >= 885f && wx <= 1035f && mp.Y >= SimulationWorld.GroundY - 195f && mp.Y <= SimulationWorld.GroundY + 10f)
+                        if (MathF.Abs(wx - VillageKeeperCenterX) <= 92f && mp.Y >= SimulationWorld.GroundY - 205f && mp.Y <= SimulationWorld.GroundY + 12f)
                         {
-                            _mode = ScreenMode.BagModal;
-                            _world.IsPaused = true;
-                            PlaySfx("ui_click", 0f, -4f, 0);
-                            QueueRedraw();
+                            OpenBagModal(ScreenMode.Playing);
                             return;
                         }
                         if (wx >= 1750f && wx <= 1970f && mp.Y >= SimulationWorld.GroundY - 220f && mp.Y <= SimulationWorld.GroundY + 16f)
@@ -1938,8 +2257,8 @@ public partial class MainGame : Node2D
                 if (BtnForgeCloseRect.HasPoint(mp))
                 {
                     _resetModalItemUuid = null;
-                    _mode = ScreenMode.Playing;
-                    _world.IsPaused = false;
+                    _mode = _forgeReturnMode;
+                    _world.IsPaused = (_mode != ScreenMode.Playing);
                     PlaySfx("ui_click", 0f, -5f, 0);
                     QueueRedraw();
                     return;
@@ -1958,43 +2277,93 @@ public partial class MainGame : Node2D
                     QueueRedraw();
                     return;
                 }
+                if (ForgeMainSocketRect.HasPoint(mp))
+                {
+                    var mainItem = GetForgeTargetItem();
+                    if (mainItem != null)
+                    {
+                        _forgeMessage = $"当前目标：【{mainItem.Name} +{mainItem.EnhanceLevel}】（底部切换 · 右键重置）";
+                        PlaySfx("ui_click", 0f, -5f, 0);
+                    }
+                    else
+                    {
+                        _forgeMessage = "当前无可用装备，请先在下方装备槽选择一件武器或防具";
+                        PlaySfx("forge_fail", 0f, -5f, 0);
+                    }
+                    QueueRedraw();
+                    return;
+                }
                 if (_forgeTab == 0)
                 {
                     var fTargetTop = GetForgeTargetItem();
-                    if (BtnForgeTab0ResetRect.HasPoint(mp) && fTargetTop != null && (fTargetTop.EnhanceLevel > 0 || fTargetTop.SocketedGems.Count > 0))
+                    if (BtnForgeTab0ResetRect.HasPoint(mp))
                     {
-                        OpenResetModalForItem(fTargetTop);
-                        PlaySfx("ui_click", 0f, -5f, 0);
+                        if (fTargetTop != null && (fTargetTop.EnhanceLevel > 0 || fTargetTop.SocketedGems.Count > 0))
+                        {
+                            OpenResetModalForItem(fTargetTop);
+                            PlaySfx("ui_click", 0f, -5f, 0);
+                        }
+                        else
+                        {
+                            _forgeMessage = "该装备当前未强化且未镶嵌宝石，无需重置";
+                            ShowToast(_forgeMessage, new Color("#fde047"));
+                            PlaySfx("forge_fail", 0f, -5f, 0);
+                        }
                         QueueRedraw();
                         return;
                     }
-                    if (fTargetTop != null && fTargetTop.EnhanceLevel >= 5 && fTargetTop.EnhanceLevel < 10)
+                    for (int ci = 0; ci < 4; ci++)
                     {
-                        for (int ci = 0; ci < 4; ci++)
+                        if (mp.DistanceTo(ForgeCrystalCenters[ci]) <= ForgeCrystalSocketRadius)
                         {
-                            if (mp.DistanceTo(ForgeCrystalCenters[ci]) <= 34f)
+                            if (fTargetTop == null)
+                            {
+                                _forgeMessage = "请先在底部装备栏选择要强化的装备";
+                                PlaySfx("forge_fail", 0f, -5f, 0);
+                            }
+                            else if (fTargetTop.EnhanceLevel >= 10)
+                            {
+                                _forgeMessage = $"【{fTargetTop.Name}】已强化至满级 (+10)，无需继续放入晶石";
+                                ShowToast(_forgeMessage, new Color("#fde047"));
+                                PlaySfx("ui_click", 0f, -5f, 0);
+                            }
+                            else if (fTargetTop.EnhanceLevel < 5)
+                            {
+                                _forgeCrystalCount = 1;
+                                _forgeMessage = "强化 +0→+5 必成固定 1 颗晶石（+5起可点此槽增放 2~4 颗）";
+                                PlaySfx("ui_click", 0f, -5f, 0);
+                            }
+                            else
                             {
                                 _forgeCrystalCount = (ci + 1 == _forgeCrystalCount && _forgeCrystalCount > 1) ? ci : (ci + 1);
                                 _forgeMessage = $"已配置放入 {_forgeCrystalCount} 颗强化晶石（每多1颗额外 +12% 成功率）";
                                 PlaySfx("ui_click", 0f, -5f, 0);
-                                QueueRedraw();
-                                return;
                             }
-                        }
-                        if (BtnForgeCrystalMinusRect.HasPoint(mp))
-                        {
-                            _forgeCrystalCount = Math.Max(1, _forgeCrystalCount - 1);
-                            PlaySfx("ui_click", 0f, -5f, 0);
                             QueueRedraw();
                             return;
                         }
-                        if (BtnForgeCrystalPlusRect.HasPoint(mp))
+                    }
+                    if (BtnForgeCrystalMinusRect.HasPoint(mp) || BtnForgeCrystalPlusRect.HasPoint(mp))
+                    {
+                        bool isPlus = BtnForgeCrystalPlusRect.HasPoint(mp);
+                        if (fTargetTop != null && fTargetTop.EnhanceLevel >= 5 && fTargetTop.EnhanceLevel < 10)
                         {
-                            _forgeCrystalCount = Math.Min(4, _forgeCrystalCount + 1);
+                            _forgeCrystalCount = isPlus ? Math.Min(4, _forgeCrystalCount + 1) : Math.Max(1, _forgeCrystalCount - 1);
+                            _forgeMessage = $"已配置放入 {_forgeCrystalCount} 颗强化晶石（每多1颗额外 +12% 成功率）";
                             PlaySfx("ui_click", 0f, -5f, 0);
-                            QueueRedraw();
-                            return;
                         }
+                        else if (fTargetTop != null && fTargetTop.EnhanceLevel < 5)
+                        {
+                            _forgeMessage = "强化 +0→+5 必成固定 1 颗晶石（+5起可增放 2~4 颗）";
+                            PlaySfx("ui_click", 0f, -5f, 0);
+                        }
+                        else if (fTargetTop != null && fTargetTop.EnhanceLevel >= 10)
+                        {
+                            _forgeMessage = "该装备已强化至满级 (+10)";
+                            PlaySfx("ui_click", 0f, -5f, 0);
+                        }
+                        QueueRedraw();
+                        return;
                     }
                     if (BtnForgeGemRect.HasPoint(mp))
                     {
@@ -2002,6 +2371,7 @@ public partial class MainGame : Node2D
                         {
                             _useLuckyGem = false;
                             _forgeMessage = "当前背包暂无幸运宝石（通关奖励或前往神兵商店购买）";
+                            ShowToast(_forgeMessage, new Color("#fde047"));
                             PlaySfx("forge_fail", 0f, -5f, 0);
                         }
                         else
@@ -2017,7 +2387,15 @@ public partial class MainGame : Node2D
                     {
                         var fTarget = GetForgeTargetItem();
                         if (fTarget != null && fTarget.EnhanceLevel < 10)
+                        {
                             ExecuteForgeEnhance();
+                        }
+                        else if (fTarget != null)
+                        {
+                            _forgeMessage = $"【{fTarget.Name}】已达最高强化等级 +10！";
+                            ShowToast(_forgeMessage, new Color("#fde047"));
+                            PlaySfx("ui_click", 0f, -5f, 0);
+                        }
                         QueueRedraw();
                         return;
                     }
@@ -2029,20 +2407,47 @@ public partial class MainGame : Node2D
                     if (BtnForgeGemT3Rect.HasPoint(mp)) { _forgeGemTierTab = 3; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
                     var tierGems = GemCatalog.ByTier(_forgeGemTierTab);
                     var target = GetForgeTargetItem();
-                    if (target != null && target.SocketedGems.Count > 0)
+                    int maxS = target?.EffectiveMaxSockets ?? 0;
+                    for (int ci = 0; ci < 4; ci++)
                     {
-                        for (int ci = 0; ci < Math.Min(4, target.SocketedGems.Count); ci++)
+                        if (mp.DistanceTo(ForgeCrystalCenters[ci]) <= ForgeCrystalSocketRadius)
                         {
-                            if (mp.DistanceTo(ForgeCrystalCenters[ci]) <= 34f)
+                            if (target == null)
+                            {
+                                _forgeMessage = "请先在底部装备栏选择要镶嵌的装备";
+                                PlaySfx("forge_fail", 0f, -5f, 0);
+                            }
+                            else if (ci < target.SocketedGems.Count)
                             {
                                 OpenResetModalForItem(target);
                                 _resetOptEnhance = false;
                                 _resetOptGems = true;
                                 PlaySfx("ui_click", 0f, -5f, 0);
-                                QueueRedraw();
-                                return;
                             }
+                            else if (ci < maxS)
+                            {
+                                _forgeMessage = $"第 {ci + 1} 号插槽为空：点击右侧属性宝石卡片即可嵌入此孔";
+                                PlaySfx("ui_click", 0f, -5f, 0);
+                            }
+                            else
+                            {
+                                string lockMsg = maxS <= 0
+                                    ? (target.Category == WeaponCategory.Arrow ? "普通/优秀箭矢无宝石孔（精良及以上品质箭矢开放 1 孔）" : "副手装备无宝石插槽，请切换主手武器、防具或饰品进行镶嵌")
+                                    : $"【{target.Name}】品质最多拥有 {maxS} 个宝石插槽（更高品质神兵最高 4 孔）";
+                                _forgeMessage = lockMsg;
+                                ShowToast(lockMsg, new Color("#facc15"));
+                                PlaySfx("forge_fail", 0f, -5f, 0);
+                            }
+                            QueueRedraw();
+                            return;
                         }
+                    }
+                    if (BtnForgeGemRect.HasPoint(mp) && target != null)
+                    {
+                        _forgeMessage = $"已嵌 {target.SocketedGems.Count}/{maxS} 孔 · 点右侧宝石镶嵌，点已嵌孔无损卸下";
+                        PlaySfx("ui_click", 0f, -5f, 0);
+                        QueueRedraw();
+                        return;
                     }
                     for (int gi = 0; gi < tierGems.Length; gi++)
                     {
@@ -2052,7 +2457,7 @@ public partial class MainGame : Node2D
                         var gSpec = tierGems[gi];
                         int gStock = _world.SocketGemBag.GetValueOrDefault(gSpec.Id);
                         bool hasSynthBtn = gSpec.Tier < 3 && gStock >= 3;
-                        Rect2 synthR = new(tileR.Position.X + tileR.Size.X - 60f, tileR.Position.Y + 24f, 56f, 19f);
+                        Rect2 synthR = GetForgeGemSynthRect(tileR);
                         Rect2 synthGuardR = synthR.Grow(3f);
                         if (hasSynthBtn && synthR.HasPoint(mp))
                         {
@@ -2068,15 +2473,25 @@ public partial class MainGame : Node2D
                             var (ok, msg) = _world.SocketGemIntoItem(target.Uuid, gSpec.Id);
                             _forgeMessage = msg;
                             if (ok) MarkAutoSaveDirty();
+                            else ShowToast(msg, new Color("#fca5a5"));
                             PlaySfx(ok ? "forge_ok" : "forge_fail", 0.03f, -3f, 0);
                             QueueRedraw();
                             return;
                         }
                     }
-                    if (BtnForgeOpenResetRect.HasPoint(mp) && target != null && (target.EnhanceLevel > 0 || target.SocketedGems.Count > 0))
+                    if (BtnForgeOpenResetRect.HasPoint(mp))
                     {
-                        OpenResetModalForItem(target);
-                        PlaySfx("ui_click", 0f, -5f, 0);
+                        if (target != null && (target.EnhanceLevel > 0 || target.SocketedGems.Count > 0))
+                        {
+                            OpenResetModalForItem(target);
+                            PlaySfx("ui_click", 0f, -5f, 0);
+                        }
+                        else
+                        {
+                            _forgeMessage = "该装备当前未强化且未镶嵌宝石，无需重置";
+                            ShowToast(_forgeMessage, new Color("#fde047"));
+                            PlaySfx("forge_fail", 0f, -5f, 0);
+                        }
                         QueueRedraw();
                         return;
                     }
@@ -2106,14 +2521,33 @@ public partial class MainGame : Node2D
                 {
                     Rect2 sr = new(ForgeSlotXs[si], 598f, 62f, 62f);
                     int idx = pageBase + si;
-                    if (idx < _world.SharedInventory.Count && sr.HasPoint(mp))
+                    if (sr.HasPoint(mp))
                     {
-                        _bagSelectedIdx = idx;
-                        _forgeMessage = $"已选中【{_world.SharedInventory[idx].Name}】，可点击晶石槽调整数量后强化";
-                        PlaySfx("ui_click", 0f, -5f, 0);
+                        if (idx < _world.SharedInventory.Count)
+                        {
+                            _bagSelectedIdx = idx;
+                            var picked = _world.SharedInventory[idx];
+                            _forgeMessage = _forgeTab == 0
+                                ? $"已选中【{picked.Name} +{picked.EnhanceLevel}】，点击「强化」即可锻造升级"
+                                : $"已选中【{picked.Name}】（孔位 {picked.SocketedGems.Count}/{picked.EffectiveMaxSockets}），点击右侧宝石即可镶嵌";
+                            PlaySfx("ui_click", 0f, -5f, 0);
+                        }
+                        else
+                        {
+                            _forgeMessage = "空装备槽位：击败关卡怪物或前往神兵商店可获取更多装备";
+                            PlaySfx("ui_click", 0f, -6f, 0);
+                        }
                         QueueRedraw();
                         return;
                     }
+                }
+                if (!ForgePanelBodyRect.HasPoint(mp))
+                {
+                    _resetModalItemUuid = null;
+                    _mode = _forgeReturnMode;
+                    _world.IsPaused = (_mode != ScreenMode.Playing);
+                    PlaySfx("ui_click", 0f, -5f, 0);
+                    QueueRedraw();
                 }
                 return;
             }
@@ -2122,8 +2556,7 @@ public partial class MainGame : Node2D
                 if (_codexModalOpen)
                 {
                     Rect2 codexPanel = new(148f, 66f, 984f, 588f);
-                    Rect2 codexRubyClose = new(1024f, 108f, 48f, 48f);
-                    if (BtnCodexCloseRect.HasPoint(mp) || codexRubyClose.HasPoint(mp) || !codexPanel.HasPoint(mp))
+                    if (GetModalRubyCloseRect(codexPanel).HasPoint(mp) || !codexPanel.HasPoint(mp))
                     {
                         _codexModalOpen = false;
                         PlaySfx("ui_click", 0f, -5f, 0);
@@ -2131,12 +2564,15 @@ public partial class MainGame : Node2D
                     }
                     return;
                 }
+                if (HandleBottomRightSystemDockClick(mp, isWorldMap: true))
+                    return;
                 for (int di = 0; di < 4; di++)
                 {
                     if (GetWorldMapDifficultyTabRect(di).HasPoint(mp))
                     {
                         StageDifficulty targetDiff = (StageDifficulty)di;
                         var dRes = _world.TrySetDifficulty(targetDiff);
+                        if (dRes.Ok) CancelWorldMapRoadWalk();
                         PlaySfx(dRes.Ok ? "ui_click" : "forge_fail", 0f, -4f, 0);
                         Color tCol = !dRes.Ok ? new Color("#facc15") : targetDiff switch
                         {
@@ -2159,38 +2595,40 @@ public partial class MainGame : Node2D
                 }
                 if (BtnMapCloseRect.HasPoint(mp))
                 {
+                    CancelWorldMapRoadWalk();
+                    _codexModalOpen = false;
                     _mode = ScreenMode.Playing;
                     _world.IsPaused = false;
                     PlaySfx("ui_click", 0f, -5f, 0);
                     QueueRedraw();
                     return;
                 }
-                if (BtnMapUnlockAllRect.HasPoint(mp))
+                if (IsSandboxUnlockButtonVisible && BtnMapUnlockAllRect.HasPoint(mp))
                 {
+                    CancelWorldMapRoadWalk();
                     _world.UnlockAllStagesAndDifficulties();
                     PlaySfx("pickup_loot", 0f, -4f, 0);
                     ShowToast("已解锁全部 13 张地图与【简单/普通/困难/地狱】四档难度！", new Color("#fde047"));
                     QueueRedraw();
                     return;
                 }
-                int clickedCh = PickHoveredWorldMapChapter(mp);
+                int clickedCh = PickHoveredWorldMapChapter(mp, includeLockedForClick: true);
                 if (clickedCh >= 0)
                 {
                     int ch = clickedCh;
                     {
                         if (_world.CanEnterChapterAtDifficulty(ch, _world.CurrentDifficulty, out string denyReason))
                         {
-                            _world.LoadChapter(ch);
-                            _stageClearAutoSaved = false;
-                            _stageFailAutoSaved = false;
-                            _exitPortalLatched = false;
-                            _camX = 0f;
-                            ResetPresentationFx();
-                            _mode = ScreenMode.Playing;
-                            _world.IsPaused = false;
-                            PlaySfx("blink", 0f, -4f, 0);
-                            string diffTag = ch > 0 ? $"【{SimulationWorld.GetDifficultyLabel(_world.CurrentDifficulty)}】" : "";
-                            ShowToast($"已传送至 {diffTag}{SimulationWorld.GetChapterName(ch)}", new Color("#38bdf8"));
+                            bool instantMode = _gearAuditMode || _combatAuditMode || _demoRecordMode || ch == _world.CurrentChapter ||
+                                               (_mapWalkActive && _mapWalkDestChapter == ch);
+                            if (!instantMode && TryStartWorldMapRoadWalk(_world.CurrentChapter, ch))
+                            {
+                                PlaySfx("pickup_coin", 0.04f, -5f, 0);
+                            }
+                            else
+                            {
+                                FinishWorldMapRoadArrival(ch);
+                            }
                         }
                         else
                         {
@@ -2206,17 +2644,17 @@ public partial class MainGame : Node2D
         }
         if (@event is InputEventMouseMotion mm)
         {
-            _mousePos = mm.Position;
+            _mousePos = EventMouseToCanvas(mm);
             if (_mode == ScreenMode.BagModal)
             {
-                if (_dragItemPressUuid != null && _dragItemUuid == null && mm.Position.DistanceTo(_dragItemPressPos) >= 6f)
+                if (_dragItemPressUuid != null && _dragItemUuid == null && _mousePos.DistanceTo(_dragItemPressPos) >= 6f)
                 {
                     _dragItemUuid = _dragItemPressUuid;
                 }
                 HandlePotionBagMouse(@event);
                 UpdateHoverItem();
             }
-            if (_mode is ScreenMode.BagModal or ScreenMode.ShopModal or ScreenMode.ForgeModal or ScreenMode.PetModal or ScreenMode.KeybindModal or ScreenMode.SaveLoadModal or ScreenMode.WorldMapModal or ScreenMode.Playing)
+            if (_mode is ScreenMode.Title or ScreenMode.BagModal or ScreenMode.ShopModal or ScreenMode.ForgeModal or ScreenMode.PetModal or ScreenMode.KeybindModal or ScreenMode.SaveLoadModal or ScreenMode.WorldMapModal or ScreenMode.Playing)
                 QueueRedraw();
             return;
         }
@@ -2224,7 +2662,7 @@ public partial class MainGame : Node2D
         if (HandlePotionBagMouse(@event)) return;
         if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Right && mb.Pressed)
         {
-            _mousePos = mb.Position;
+            _mousePos = EventMouseToCanvas(mb);
             if (_dragItemUuid != null || _dragItemPressUuid != null)
             {
                 _dragItemUuid = null;
@@ -2292,7 +2730,7 @@ public partial class MainGame : Node2D
         }
         else if (@event is InputEventMouseButton mbL && mbL.ButtonIndex == MouseButton.Left)
         {
-            _mousePos = mbL.Position;
+            _mousePos = EventMouseToCanvas(mbL);
             Vector2 bagMp = ScreenToBag(_mousePos);
             if (mbL.Pressed)
             {
@@ -2347,9 +2785,10 @@ public partial class MainGame : Node2D
                             }
                         }
                     }
+                    Rect2 sellDlgRect = _pendingSellMode == 1 ? SingleConfirmModalRect : BatchSellModalRect;
                     Rect2 okBtn = _pendingSellMode == 1 ? new Rect2(476f, 434f, 148f, 38f) : BtnSellConfirmOkRect;
                     Rect2 cancelBtn = _pendingSellMode == 1 ? new Rect2(656f, 434f, 148f, 38f) : BtnSellConfirmCancelRect;
-                    Rect2 closeSeal = _pendingSellMode == 1 ? new Rect2(854f, 222f, 40f, 40f) : new Rect2(889f, 162f, 44f, 44f);
+                    Rect2 closeSeal = GetModalRubyCloseRect(sellDlgRect);
                     string? prevSellUuid = (_bagSelectedIdx >= 0 && _bagSelectedIdx < _world.SharedInventory.Count) ? _world.SharedInventory[_bagSelectedIdx].Uuid : null;
                     if (okBtn.HasPoint(_mousePos))
                     {
@@ -2373,7 +2812,6 @@ public partial class MainGame : Node2D
                         QueueRedraw();
                         return;
                     }
-                    Rect2 sellDlgRect = _pendingSellMode == 1 ? new Rect2(370f, 190f, 540f, 340f) : new Rect2(330f, 120f, 620f, 480f);
                     if (cancelBtn.HasPoint(_mousePos) || closeSeal.HasPoint(_mousePos) || !sellDlgRect.HasPoint(_mousePos))
                     {
                         _pendingSellMode = 0;
@@ -2385,7 +2823,6 @@ public partial class MainGame : Node2D
                 }
                 if (_bagUnlockConfirmOpen) { HandleBagUnlockConfirmClick(_mousePos); return; }
                 if (_dismantleConfirmOpen) { HandleDismantleConfirmClick(_mousePos); return; }
-                if (BtnBagQuickShopRect.HasPoint(bagMp)) { OpenShopModal(ScreenMode.BagModal); return; }
                 if (_bagTab == 0 && !_sellSelectMode && !_bagDismantleMode && BtnBagDismantleToggleRect.HasPoint(bagMp))
                 {
                     _bagDismantleMode = true;
@@ -2463,8 +2900,8 @@ public partial class MainGame : Node2D
                 if (BtnBagCloseRect.HasPoint(bagMp))
                 {
                     ResetBagTransientState();
-                    _mode = ScreenMode.Playing;
-                    _world.IsPaused = false;
+                    _mode = _bagReturnMode;
+                    _world.IsPaused = (_mode != ScreenMode.Playing);
                     PlaySfx("ui_click", 0f, -5f, 0);
                     QueueRedraw();
                     return;
@@ -2635,15 +3072,44 @@ public partial class MainGame : Node2D
                 {
                     if (_bagMatSubTab == 1)
                     {
-                        if (BtnBagGemT1Rect.HasPoint(bagMp)) { _bagGemTierTab = 1; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
-                        if (BtnBagGemT2Rect.HasPoint(bagMp)) { _bagGemTierTab = 2; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
-                        if (BtnBagGemT3Rect.HasPoint(bagMp)) { _bagGemTierTab = 3; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
-                        for (int gi = 0; gi < 8; gi++)
+                        if (BtnBagGemT1Rect.HasPoint(bagMp)) { _bagGemTierTab = 1; _bagMessage = "已切换至 1 阶初阶镶嵌宝石库（双击宝石或点击「前往镶嵌」进入铁匠铺）"; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                        if (BtnBagGemT2Rect.HasPoint(bagMp)) { _bagGemTierTab = 2; _bagMessage = "已切换至 2 阶精纯镶嵌宝石库（双击宝石或点击「前往镶嵌」进入铁匠铺）"; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                        if (BtnBagGemT3Rect.HasPoint(bagMp)) { _bagGemTierTab = 3; _bagMessage = "已切换至 3 阶圣辉镶嵌宝石库（双击宝石或点击「前往镶嵌」进入铁匠铺）"; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+                        var curTierGems = GemCatalog.ByTier(_bagGemTierTab);
+                        if (BtnBagMatGoForgeRect.HasPoint(bagMp))
+                        {
+                            ResetBagTransientState();
+                            _forgeReturnMode = _bagReturnMode;
+                            _forgeTab = 1;
+                            _forgeGemTierTab = _bagGemTierTab;
+                            _mode = ScreenMode.ForgeModal;
+                            var gSel = curTierGems[Math.Clamp(_bagSelectedMatIdx, 0, curTierGems.Length - 1)];
+                            _forgeMessage = $"已进入宝石镶嵌：点击右侧【{gSel.Name}】即可嵌入当前装备空插槽";
+                            PlaySfx("ui_click", 0f, -4f, 0);
+                            QueueRedraw();
+                            return;
+                        }
+                        for (int gi = 0; gi < curTierGems.Length; gi++)
                         {
                             Rect2 gr = GetBagGemSlotRect(gi);
                             if (gr.HasPoint(bagMp))
                             {
                                 _bagSelectedMatIdx = gi;
+                                var gs = curTierGems[gi];
+                                int cnt = _world.SocketGemBag.GetValueOrDefault(gs.Id);
+                                if (mbL.DoubleClick)
+                                {
+                                    ResetBagTransientState();
+                                    _forgeReturnMode = _bagReturnMode;
+                                    _forgeTab = 1;
+                                    _forgeGemTierTab = _bagGemTierTab;
+                                    _mode = ScreenMode.ForgeModal;
+                                    _forgeMessage = $"已进入宝石镶嵌：点击右侧【{gs.Name}】(拥有×{cnt}) 即可嵌入装备空孔";
+                                    PlaySfx("ui_click", 0f, -4f, 0);
+                                    QueueRedraw();
+                                    return;
+                                }
+                                _bagMessage = $"已选中【{gs.Name}】(拥有×{cnt} · {gs.StatText})：双击或点「前往镶嵌」进入铁匠铺";
                                 PlaySfx("ui_click", 0f, -5f, 0);
                                 QueueRedraw();
                                 return;
@@ -2651,12 +3117,36 @@ public partial class MainGame : Node2D
                         }
                         return;
                     }
+                    if (BtnBagMatGoForgeRect.HasPoint(bagMp))
+                    {
+                        ResetBagTransientState();
+                        _forgeReturnMode = _bagReturnMode;
+                        _forgeTab = 0;
+                        _mode = ScreenMode.ForgeModal;
+                        _forgeMessage = "已进入铁匠铺强化：选择装备并点击「强化」即可消耗晶石升级";
+                        PlaySfx("ui_click", 0f, -4f, 0);
+                        QueueRedraw();
+                        return;
+                    }
+                    string[] cNames = { "低级强化晶石", "中级强化晶石", "高级强化晶石", "幸运宝石" };
+                    int[] cCounts = { _world.LowCrystals, _world.MidCrystals, _world.HighCrystals, _world.LuckyGems };
                     for (int mi = 0; mi < 4; mi++)
                     {
                         Rect2 mr = GetBagCrystalCardRect(mi);
                         if (mr.HasPoint(bagMp))
                         {
                             _bagSelectedMatIdx = mi;
+                            if (mbL.DoubleClick)
+                            {
+                                ResetBagTransientState();
+                                _forgeTab = 0;
+                                _mode = ScreenMode.ForgeModal;
+                                _forgeMessage = $"已进入铁匠铺强化（当前持有 {cNames[mi]} ×{cCounts[mi]}）";
+                                PlaySfx("ui_click", 0f, -4f, 0);
+                                QueueRedraw();
+                                return;
+                            }
+                            _bagMessage = $"已选中【{cNames[mi]}】(拥有×{cCounts[mi]})：双击或点「前往强化」打开铁匠铺";
                             PlaySfx("ui_click", 0f, -5f, 0);
                             QueueRedraw();
                             return;
@@ -2687,7 +3177,13 @@ public partial class MainGame : Node2D
                             return;
                         }
 
-                        if (gIdx >= unequippedBag.Count) break;
+                        if (gIdx >= unequippedBag.Count)
+                        {
+                            _bagMessage = $"空装备格（第 {_bagPage + 1} 页 · 已解锁 {_world.UnlockedBagSlots}/{SimulationWorld.MaxSharedBagSlots} 格）";
+                            PlaySfx("ui_click", 0f, -6f, 0);
+                            QueueRedraw();
+                            return;
+                        }
                         var clickedItem = unequippedBag[gIdx];
                         int fullIdx = _world.SharedInventory.FindIndex(x => x.Uuid == clickedItem.Uuid);
                         if (fullIdx >= 0) _bagSelectedIdx = fullIdx;
@@ -2726,7 +3222,10 @@ public partial class MainGame : Node2D
                             QueueRedraw();
                             return;
                         }
-                        PlaySfx(clickWear.CanWear ? "ui_click" : "forge_fail", 0f, -6f, 0);
+                        _bagMessage = clickWear.CanWear
+                            ? $"已选中【{clickedItem.Name}】：双击或拖拽至左侧装备槽穿戴 · 右键更多功能"
+                            : $"已选中【{clickedItem.Name}】（{clickWear.DetailReason} · 右键可强化/锁定/出售/拆解）";
+                        PlaySfx(clickWear.CanWear ? "ui_click" : "forge_fail", 0f, -5f, 0);
                         _dragItemPressUuid = clickedItem.Uuid;
                         _dragItemPressPos = _mousePos;
                         _dragItemUuid = null;
@@ -2759,12 +3258,38 @@ public partial class MainGame : Node2D
                                     QueueRedraw();
                                     return;
                                 }
+                                _bagMessage = $"当前穿戴【{eq.Name}】：双击卸下、拖拽至右侧背包卸下，或右键强化/镶嵌";
+                                PlaySfx("ui_click", 0f, -5f, 0);
                                 _dragItemPressUuid = eq.Uuid;
                                 _dragItemPressPos = _mousePos;
                                 _dragItemUuid = null;
                                 _dragFromPaperDollPlayer = pi;
                                 _dragFromSlot = slot;
                                 _dragFromLeftHand = isLeft;
+                                QueueRedraw();
+                                return;
+                            }
+                            else
+                            {
+                                var pdPl = _world.Players[pi];
+                                bool lockedOffHand = slot == EquipSlot.Weapon && isLeft && pdPl.Loadouts[pdPl.ActiveLoadoutIndex].IsTwoHanded;
+                                string slotLbl = slot switch
+                                {
+                                    EquipSlot.Helmet => "头盔槽",
+                                    EquipSlot.Armor => "铠甲槽",
+                                    EquipSlot.Cape => "披风槽",
+                                    EquipSlot.Boots => "战靴槽",
+                                    EquipSlot.Ring => "戒指槽",
+                                    EquipSlot.Necklace => "项链槽",
+                                    EquipSlot.Talisman => pdPl.Class == PlayerClass.Archer ? "护符槽(通用护符/专属箭囊)" : "护符槽",
+                                    _ => pdPl.Class == PlayerClass.Archer
+                                        ? (isLeft ? "左手长弓槽" : "右手箭矢槽")
+                                        : (isLeft ? "副手槽(盾牌/魔典/战旗)" : "主手武器槽")
+                                };
+                                _bagMessage = lockedOffHand
+                                    ? "当前主手装备为双手武器，副手插槽已自动锁定（切换单手武器后可佩戴副手）"
+                                    : $"【{slotLbl}】当前空置：双击或拖拽右侧背包中的对应装备即可穿戴";
+                                PlaySfx("ui_click", 0f, -6f, 0);
                                 QueueRedraw();
                                 return;
                             }
@@ -3813,14 +4338,26 @@ public partial class MainGame : Node2D
         {
             float clampedDt = Math.Min(dt, 0.033f);
             _mapUiSec += clampedDt;
+            if (!_codexModalOpen && _mapWalkActive && _mapWalkDestChapter >= 0)
+            {
+                _mapWalkElapsed += clampedDt;
+                if (_mapWalkElapsed >= _mapWalkDuration)
+                {
+                    int destCh = _mapWalkDestChapter;
+                    FinishWorldMapRoadArrival(destCh);
+                    QueueRedraw();
+                    return;
+                }
+            }
             Vector2 probePos = (_demoRecordMode && _mousePos.LengthSquared() < 4f) ? WorldMapArtCenters[11] : _mousePos;
             int hoveredCh = _codexModalOpen ? -1 : PickHoveredWorldMapChapter(probePos);
             _lastHoveredMapChapter = hoveredCh;
             float alpha = _demoRecordMode ? 0.42f : (1f - MathF.Exp(-14f * clampedDt));
             for (int ch = 0; ch <= SimulationWorld.TotalChapters; ch++)
             {
-                float target = (ch == hoveredCh) ? 1f : 0f;
-                float next = Mathf.Lerp(_mapPuzzleLift[ch], target, alpha);
+                bool enterable = IsWorldMapChapterEnterable(ch);
+                float target = (enterable && ch == hoveredCh) ? 1f : 0f;
+                float next = enterable ? Mathf.Lerp(_mapPuzzleLift[ch], target, alpha) : 0f;
                 if (MathF.Abs(next - target) < 0.004f) next = target;
                 _mapPuzzleLift[ch] = next;
             }
@@ -3838,10 +4375,10 @@ public partial class MainGame : Node2D
         bool leftNow = Input.IsPhysicalKeyPressed(Key.Left) || Input.IsPhysicalKeyPressed(Key.A);
         bool rightNow = Input.IsPhysicalKeyPressed(Key.Right) || Input.IsPhysicalKeyPressed(Key.D);
         bool tabNow = Input.IsPhysicalKeyPressed(Key.Tab);
-        bool fNow = Input.IsPhysicalKeyPressed(Key.F);
+        bool fNow = Input.IsPhysicalKeyPressed(_input.GetKey("sys_interact"));
         bool escNow = Input.IsPhysicalKeyPressed(Key.Escape);
         bool lNow = Input.IsPhysicalKeyPressed(Key.L);
-        bool bNow = Input.IsPhysicalKeyPressed(Key.B);
+        bool bNow = Input.IsPhysicalKeyPressed(_input.GetKey("sys_bag"));
         bool upNow = Input.IsPhysicalKeyPressed(Key.Up) || Input.IsPhysicalKeyPressed(Key.W);
         bool downNow = Input.IsPhysicalKeyPressed(Key.Down) || Input.IsPhysicalKeyPressed(Key.S);
         bool k1Now = Input.IsPhysicalKeyPressed(Key.Key1);
@@ -3852,8 +4389,9 @@ public partial class MainGame : Node2D
         bool f5Now = Input.IsPhysicalKeyPressed(Key.F5);
         bool f8Now = Input.IsPhysicalKeyPressed(Key.F8);
         bool f9Now = Input.IsPhysicalKeyPressed(Key.F9);
-        bool gNow = Input.IsPhysicalKeyPressed(Key.G);
-        bool oNow = Input.IsPhysicalKeyPressed(Key.O);
+        bool gNow = Input.IsPhysicalKeyPressed(_input.GetKey("sys_map"));
+        bool oNow = Input.IsPhysicalKeyPressed(_input.GetKey("sys_shop"));
+        bool guideNow = Input.IsPhysicalKeyPressed(_input.GetKey("sys_guide"));
         bool pSwitchNow = Input.IsPhysicalKeyPressed(_input.GetKey("p1_sp_switch"));
         bool p2SwitchNow = Input.IsPhysicalKeyPressed(_input.GetKey("p2_sp_switch"));
 
@@ -3878,13 +4416,14 @@ public partial class MainGame : Node2D
         bool f9Edge = f9Now && !_f9Prev;
         bool gEdge = gNow && !_gPrev;
         bool oEdge = oNow && !_oPrev;
+        bool guideEdge = guideNow && !_guideKeyPrev;
         bool pSwitchEdge = pSwitchNow && !_pSwitchPrev;
         bool p2SwitchEdge = p2SwitchNow && !_p2SwitchPrev;
 
         _enterPrev = enterNow; _spacePrev = spaceNow; _leftPrev = leftNow; _rightPrev = rightNow;
         _tabPrev = tabNow; _fPrev = fNow; _escPrev = escNow; _lPrev = lNow;
         _bPrev = bNow; _upPrev = upNow; _downPrev = downNow; _k1Prev = k1Now; _k2Prev = k2Now; _xPrev = xNow; _rPrev = rNow; _delPrev = delNow;
-        _f5Prev = f5Now; _f8Prev = f8Now; _f9Prev = f9Now; _gPrev = gNow; _oPrev = oNow;
+        _f5Prev = f5Now; _f8Prev = f8Now; _f9Prev = f9Now; _gPrev = gNow; _oPrev = oNow; _guideKeyPrev = guideNow;
         _pSwitchPrev = pSwitchNow; _p2SwitchPrev = p2SwitchNow;
 
         if (_toastTicks > 0) _toastTicks--;
@@ -3903,17 +4442,41 @@ public partial class MainGame : Node2D
         }
         if (_autoSaveDebounceTicks > 0)
         {
-            _autoSaveDebounceTicks--;
-            if (_autoSaveDebounceTicks == 0) FlushPendingAutoSave(force: true);
+            if (IsInActiveWildCombat)
+            {
+                _autoSaveDebounceTicks = 1;
+            }
+            else
+            {
+                _autoSaveDebounceTicks--;
+                if (_autoSaveDebounceTicks == 0) FlushPendingAutoSave(force: true);
+            }
         }
         if (_mode != ScreenMode.Title && _world.Players.Count > 0 && _activeSaveSlot > 0 && !_demoRecordMode && !_gearAuditMode && !_combatAuditMode)
         {
             _periodicAutoSaveTimerSec += delta;
             if (_periodicAutoSaveTimerSec >= PeriodicAutoSaveIntervalSec)
             {
-                _periodicAutoSaveTimerSec -= PeriodicAutoSaveIntervalSec;
-                _autoSaveDebounceTicks = 0;
-                SaveGameToSlot(_activeSaveSlot, isAuto: true, silent: true);
+                if (IsInActiveWildCombat)
+                {
+                    // Hold at threshold during active wild combat; flushes immediately on wave clear, town, or modal open!
+                    _periodicAutoSaveTimerSec = PeriodicAutoSaveIntervalSec;
+                }
+                else
+                {
+                    _periodicAutoSaveTimerSec = 0.0;
+                    _autoSaveDebounceTicks = 0;
+                    SaveGameToSlot(_activeSaveSlot, isAuto: true, silent: true);
+                }
+            }
+        }
+        if (_mode == ScreenMode.PetModal)
+        {
+            int curPetUiStep = (int)(Time.GetTicksMsec() / 85) % 24;
+            if (curPetUiStep != _lastPetModalUiStep)
+            {
+                _lastPetModalUiStep = curPetUiStep;
+                QueueRedraw();
             }
         }
         if (f8Edge) ToggleAudioMute();
@@ -3958,14 +4521,44 @@ public partial class MainGame : Node2D
         {
             if (leftEdge || rightEdge)
             {
-                _selectedClass = _selectedClass == PlayerClass.Mage ? PlayerClass.Swordsman : PlayerClass.Mage;
+                _selectedClass = CyclePlayerClass(_selectedClass, rightEdge ? 1 : -1);
                 PlaySfx("ui_click", 0f, -5f, 0);
             }
+            if (_coopMode && (Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.D)))
+            {
+                bool aNow = Input.IsKeyPressed(Key.A), dNow = Input.IsKeyPressed(Key.D);
+                if (aNow != _prevTitleKeyA || dNow != _prevTitleKeyD) // lightweight edge debounce via existing title poll
+                {
+                    if (aNow || dNow)
+                    {
+                        _selectedP2Class = CyclePlayerClass(_selectedP2Class, dNow ? 1 : -1);
+                        PlaySfx("ui_click", 0f, -5f, 0);
+                    }
+                    _prevTitleKeyA = aNow; _prevTitleKeyD = dNow;
+                }
+            }
+            else { _prevTitleKeyA = false; _prevTitleKeyD = false; }
             if (tabEdge) { _coopMode = !_coopMode; PlaySfx("ui_click", 0f, -5f, 0); }
             if (f9Edge) { OpenSaveLoadModal(ScreenMode.Title); return; }
             if (enterEdge || spaceEdge)
                 StartNewGame();
             QueueRedraw();
+            return;
+        }
+
+        if (_guideCompendiumOpen)
+        {
+            if (escEdge || guideEdge)
+            {
+                _guideCompendiumOpen = false;
+                _onboardingHintDismissed = true;
+                if (_mode == ScreenMode.Playing) _world.IsPaused = false;
+                PlaySfx("ui_click", 0f, -5f, 0);
+                QueueRedraw();
+                return;
+            }
+            if (leftEdge && _guidePage > 0) { _guidePage--; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
+            if (rightEdge && _guidePage < 3) { _guidePage++; PlaySfx("ui_click", 0f, -5f, 0); QueueRedraw(); return; }
             return;
         }
 
@@ -4017,8 +4610,18 @@ public partial class MainGame : Node2D
                 QueueRedraw();
                 return;
             }
+            if (!_codexModalOpen)
+            {
+                if (oEdge) { CancelWorldMapRoadWalk(); OpenShopModal(ScreenMode.WorldMapModal); return; }
+                if (bEdge) { CancelWorldMapRoadWalk(); OpenBagModal(ScreenMode.WorldMapModal); return; }
+                if (pSwitchEdge && _world.Players.Count > 0) { CancelWorldMapRoadWalk(); OpenPetModal(ScreenMode.WorldMapModal, 0); return; }
+                if (p2SwitchEdge && _world.Players.Count > 1) { CancelWorldMapRoadWalk(); OpenPetModal(ScreenMode.WorldMapModal, 1); return; }
+                if (f9Edge) { CancelWorldMapRoadWalk(); OpenSaveLoadModal(ScreenMode.WorldMapModal); return; }
+                if (guideEdge) { CancelWorldMapRoadWalk(); _guideCompendiumOpen = true; PlaySfx("ui_click", 0f, -4f, 0); QueueRedraw(); return; }
+            }
             if (gEdge || escEdge)
             {
+                CancelWorldMapRoadWalk();
                 _codexModalOpen = false;
                 _mode = ScreenMode.Playing;
                 _world.IsPaused = false;
@@ -4040,8 +4643,8 @@ public partial class MainGame : Node2D
             if (fEdge || escEdge)
             {
                 _resetModalItemUuid = null;
-                _mode = ScreenMode.Playing;
-                _world.IsPaused = false;
+                _mode = _forgeReturnMode;
+                _world.IsPaused = (_mode != ScreenMode.Playing);
             }
             else if (lEdge && _resetModalItemUuid == null)
             {
@@ -4154,8 +4757,8 @@ public partial class MainGame : Node2D
             if (bEdge || escEdge)
             {
                 ResetBagTransientState();
-                _mode = ScreenMode.Playing;
-                _world.IsPaused = false;
+                _mode = _bagReturnMode;
+                _world.IsPaused = (_mode != ScreenMode.Playing);
             }
             else if (hasBagOverlay)
             {
@@ -4213,7 +4816,11 @@ public partial class MainGame : Node2D
             else if (xEdge && _pendingSellMode == 0 && !_dismantleConfirmOpen && _resetModalItemUuid == null && _world.Players.Count > 1)
             {
                 bool swapped = _world.SwapMainWeaponsBetweenPlayers();
-                _bagMessage = swapped ? "已一键互换 1P 与 2P 主手武器！" : "当前无法互换主手武器（请检查职业与等级需求）";
+                bool bothArchers = _world.Players.Count >= 2 && _world.Players[0].Class == PlayerClass.Archer && _world.Players[1].Class == PlayerClass.Archer;
+                bool crossClass = _world.Players.Count >= 2 && _world.Players[0].Class != _world.Players[1].Class;
+                _bagMessage = swapped
+                    ? (bothArchers ? "已一键互换 1P 与 2P 神箭手弓箭武器！" : "已一键互换 1P 与 2P 主手武器！")
+                    : (crossClass ? "1P 与 2P 为不同职业，专属武器无法直接互换（可通过共享背包分别穿戴）" : "当前无法互换武器（请检查等级需求与装备状态）");
                 if (swapped) MarkAutoSaveDirty();
             }
             else if (rEdge && _pendingSellMode == 0 && !_dismantleConfirmOpen && _resetModalItemUuid == null)
@@ -4274,27 +4881,32 @@ public partial class MainGame : Node2D
             return;
         }
 
+        if (guideEdge)
+        {
+            CancelAllHeroCharges();
+            _settingsMenuOpen = false;
+            _guideCompendiumOpen = true;
+            _world.IsPaused = true;
+            PlaySfx("ui_click", 0f, -4f, 0);
+            QueueRedraw();
+            return;
+        }
+
         if (oEdge)
         {
-            OpenShopModal();
+            OpenShopModal(ScreenMode.Playing);
             return;
         }
 
         if (bEdge)
         {
-            CancelAllHeroCharges();
-            _settingsMenuOpen = false;
-            _mode = ScreenMode.BagModal;
-            _world.IsPaused = true;
-            _bagMessage = DefaultBagGuideMsg;
-            _bagSelectedIdx = Math.Clamp(_bagSelectedIdx, 0, Math.Max(0, _world.SharedInventory.Count - 1));
-            _bagPage = Math.Clamp(_bagPage, 0, SimulationWorld.TotalBagPages - 1);
-            QueueRedraw();
+            OpenBagModal(ScreenMode.Playing);
             return;
         }
 
         if (fEdge)
         {
+            bool anyNearShop = false;
             bool anyNearSmith = false;
             bool anyNearKeeper = false;
             bool anyNearPortal = false;
@@ -4303,27 +4915,31 @@ public partial class MainGame : Node2D
                 var pl = _world.Players[pi];
                 if (pl.State == HfState.Dead) continue;
                 float cx = pl.Pos.X + pl.Width * 0.5f;
-                if (MathF.Abs(cx - 520f) <= 165f) anyNearSmith = true;
-                else if (MathF.Abs(cx - 960f) <= 165f) anyNearKeeper = true;
+                if (MathF.Abs(cx - VillageShopCenterX) <= 155f) anyNearShop = true;
+                else if (MathF.Abs(cx - VillageSmithCenterX) <= 155f) anyNearSmith = true;
+                else if (MathF.Abs(cx - VillageKeeperCenterX) <= 155f) anyNearKeeper = true;
                 if (cx > 1680f) anyNearPortal = true;
             }
-            if (_world.IsSafeTown && anyNearSmith)
+            if (_world.IsSafeTown && anyNearShop)
+            {
+                OpenShopModal(ScreenMode.Playing);
+                return;
+            }
+            else if (_world.IsSafeTown && anyNearSmith)
             {
                 CancelAllHeroCharges();
                 _settingsMenuOpen = false;
+                _forgeReturnMode = ScreenMode.Playing;
                 _mode = ScreenMode.ForgeModal;
                 _world.IsPaused = true;
+                _forgeMessage = $"按 [Enter] 强化当前武器，按 [L] 切换幸运宝石，按 [{_input.GetKeyLabel("sys_interact")}/Esc] 返回";
                 PlaySfx("ui_click", 0f, -4f, 0);
                 QueueRedraw();
                 return;
             }
             else if (_world.IsSafeTown && anyNearKeeper)
             {
-                _settingsMenuOpen = false;
-                _mode = ScreenMode.BagModal;
-                _world.IsPaused = true;
-                PlaySfx("ui_click", 0f, -4f, 0);
-                QueueRedraw();
+                OpenBagModal(ScreenMode.Playing);
                 return;
             }
             else if (_world.IsSafeTown && anyNearPortal)
@@ -4337,8 +4953,12 @@ public partial class MainGame : Node2D
             }
             else
             {
+                string fk = _input.GetKeyLabel("sys_interact");
+                string ok = _input.GetKeyLabel("sys_shop");
                 PlaySfx("forge_fail", 0f, -5f, 0);
-                ShowToast(_world.IsSafeTown ? "走近铁匠铺 / 仓库管理员 / 右侧传送门即可按 [F] 交互" : "请返回原色村铁匠铺处按 [F] 强化装备", new Color("#facc15"));
+                ShowToast(_world.IsSafeTown
+                    ? $"走近神兵商店 / 铁匠铺 / 背包管家 / 传送门即可按 [{fk}] 交互（或随时按 [{ok}] 打开商店）"
+                    : $"请返回原色村铁匠铺处按 [{fk}] 强化装备（商店可随时按 [{ok}] 开启）", new Color("#facc15"));
             }
         }
         if (pSwitchEdge && _world.Players.Count > 0)
@@ -4378,7 +4998,13 @@ public partial class MainGame : Node2D
             QueueRedraw();
             return;
         }
-        if (_world.IsSafeTown && enterEdge && _world.Players.Any(pl => pl.State != HfState.Dead && pl.Pos.X > 1650f))
+        bool anyHeroAtTownExit = false;
+        if (_world.IsSafeTown && enterEdge)
+        {
+            for (int pi = 0; pi < _world.Players.Count; pi++)
+                if (_world.Players[pi].State != HfState.Dead && _world.Players[pi].Pos.X > 1650f) { anyHeroAtTownExit = true; break; }
+        }
+        if (anyHeroAtTownExit)
         {
             _mode = ScreenMode.WorldMapModal;
             _world.IsPaused = true;
@@ -4412,7 +5038,9 @@ public partial class MainGame : Node2D
         }
         // Portal traversal is handled at left/right portals so players can keep grinding seamlessly after unlocking.
 
+        if (_world.IsPaused) _world.IsPaused = false; // Safety invariant when actively stepping Playing mode
         _prevCamX = _camX;
+        if (_prevPetPos.Count > 12) _prevPetPos.Clear();
         for (int pi = 0; pi < _world.Players.Count && pi < _prevHeroPos.Length; pi++)
         {
             _prevHeroPos[pi] = new Vector2(_world.Players[pi].Pos.X, _world.Players[pi].Pos.Y);
@@ -4447,7 +5075,7 @@ public partial class MainGame : Node2D
         }
 
         _world.SyncCameraX(_camX);
-        var p1 = _demoRecordMode ? BuildDemoInput(0) : _input.SampleP1(_world.Players.Count > 0 ? _world.Players[0].Class : _selectedClass);
+        var p1 = _demoRecordMode ? BuildDemoInput(0) : (_useAuditP1Override ? _auditP1Override : _input.SampleP1(_world.Players.Count > 0 ? _world.Players[0].Class : _selectedClass));
         var p2 = _demoRecordMode ? BuildDemoInput(1) : _input.SampleP2(_world.Players.Count > 1 ? _world.Players[1].Class : PlayerClass.Swordsman);
         _world.StepTick(p1, p2);
         for (int pi = 0; pi < _world.Players.Count; pi++)
@@ -4472,8 +5100,8 @@ public partial class MainGame : Node2D
                 (eNow.SkipNextInterp || MathF.Abs(eNow.Pos.X - ep.X) > 48f || MathF.Abs(eNow.Pos.Y - ep.Y) > 48f))
             {
                 _prevEnemyPos[eNow.Id] = new Vector2(eNow.Pos.X, eNow.Pos.Y);
-                eNow.SkipNextInterp = false;
             }
+            eNow.SkipNextInterp = false;
         }
 
         // Update multi-frame walk phase & ASPD-paced attack/cast animation timers (paused cleanly during HitstopTicks!)
@@ -4481,7 +5109,8 @@ public partial class MainGame : Node2D
         {
             var pl = _world.Players[i];
             var inp = i == 0 ? p1 : p2;
-            int atkT = _attackAnimTicks.GetValueOrDefault(pl.PlayerIndex, 0);
+            int prevAtkT = _attackAnimTicks.GetValueOrDefault(pl.PlayerIndex, 0);
+            int atkT = prevAtkT;
             if (pl.State == HfState.Attack || pl.State == HfState.SkillCast || inp.SkillSlotPressed > 0 ||
                 _world.GetWhirlTicks(pl.PlayerIndex) > 0 || _world.GetDashTicks(pl.PlayerIndex) > 0)
             {
@@ -4490,27 +5119,41 @@ public partial class MainGame : Node2D
                     ? Math.Clamp(_world.GetLastAttackMaxCooldown(pl.PlayerIndex), 8, 18)
                     : 18;
                 _attackAnimMaxTicks[pl.PlayerIndex] = maxCd;
-                atkT = (pl.State == HfState.Attack && curCd > 0) ? Math.Clamp(curCd + 2, 6, maxCd) : maxCd;
+                int freshT = (pl.State == HfState.Attack && curCd > 0) ? Math.Clamp(curCd + 2, 6, maxCd) : maxCd;
+                if (freshT > prevAtkT) prevAtkT = freshT;
+                atkT = freshT;
             }
             else if (atkT > 0 && pl.HitstopTicks <= 0)
             {
                 atkT--;
             }
+            _prevAttackAnimTicks[pl.PlayerIndex] = prevAtkT;
             _attackAnimTicks[pl.PlayerIndex] = atkT;
 
             float wp = _walkPhase.GetValueOrDefault(pl.PlayerIndex, 0f);
-            if (pl.OnGround && MathF.Abs(pl.Vel.X) > 0.3f)
+            _prevWalkPhase[pl.PlayerIndex] = wp;
+            if (pl.OnGround && MathF.Abs(pl.Vel.X) > 0.25f)
             {
-                wp += MathF.Abs(pl.Vel.X) * 0.048f;
-                _walkStopGraceTicks[pl.PlayerIndex] = 3;
+                // Advance 1 full left-right gait cycle (0..1) every ~26px walked or ~34px sprinted for natural foot-ground sync!
+                float strideSpanPx = pl.IsSprinting ? 34.0f : 25.5f;
+                wp += MathF.Abs(pl.Vel.X) / strideSpanPx;
+                if (wp > 10000f) wp -= 10000f;
+                _prevWalkPhase[pl.PlayerIndex] = wp - (MathF.Abs(pl.Vel.X) / strideSpanPx);
+                _walkStopGraceTicks[pl.PlayerIndex] = 2;
             }
             else if (pl.OnGround)
             {
                 int grace = _walkStopGraceTicks.GetValueOrDefault(pl.PlayerIndex, 0);
                 if (grace > 0) _walkStopGraceTicks[pl.PlayerIndex] = grace - 1;
-                else wp = 0f;
+                else { wp = 0f; _prevWalkPhase[pl.PlayerIndex] = 0f; }
             }
             _walkPhase[pl.PlayerIndex] = wp;
+
+            float curLean = _heroLeanRad.GetValueOrDefault(pl.PlayerIndex, 0f);
+            float targetLean = (pl.OnGround && MathF.Abs(pl.Vel.X) > 0.25f && atkT <= 0 && !pl.IsPetFusionCasting)
+                ? (pl.Facing * (pl.IsSprinting ? 0.042f : 0.016f))
+                : 0f;
+            _heroLeanRad[pl.PlayerIndex] = Mathf.Lerp(curLean, targetLean, 0.28f);
 
             // Spawn sprite afterimage ghosts during 突刺, 旋风斩, 大地崩坏 dive (matching active Royal Fusion Armor sheet!)
             int dT = _world.GetDashTicks(pl.PlayerIndex);
@@ -4521,18 +5164,23 @@ public partial class MainGame : Node2D
             if (pSheet != null)
             {
                 Vector2 fp = new(pl.Pos.X + pl.Width * 0.5f, pl.Pos.Y + pl.Height + 5f);
+                bool drgG = pl.IsPetFused && pl.FusionPetLineId == "frost_dragon";
+                bool tigG = pl.IsPetFused && pl.FusionPetLineId == "flame_tiger";
                 if (dT > 0)
                 {
-                    _ghosts.Add(new AfterimageGhost { Sheet = pSheet, FrameIdx = ghostRenderFrame, TotalFrames = ghostTotalFrames, FootPos = fp, DrawSize = 68f, FlipH = pl.Facing < 0, Tint = new Color(0.38f, 0.88f, 1f, 0.55f), TicksLeft = 10, MaxTicks = 10 });
+                    Color dCol = tigG ? new Color(1f, 0.42f, 0.22f, 0.58f) : new Color(0.38f, 0.88f, 1f, 0.55f);
+                    _ghosts.Add(new AfterimageGhost { Sheet = pSheet, FrameIdx = ghostRenderFrame, TotalFrames = ghostTotalFrames, FootPos = fp, DrawSize = 68f, FlipH = pl.Facing < 0, Tint = dCol, TicksLeft = 10, MaxTicks = 10 });
                 }
                 else if (wT > 0 && wT % 2 == 0)
                 {
                     bool spinFlip = MathF.Cos(wT * 0.65f) < 0f;
-                    _ghosts.Add(new AfterimageGhost { Sheet = pSheet, FrameIdx = ghostRenderFrame, TotalFrames = ghostTotalFrames, FootPos = fp, DrawSize = 66f, FlipH = spinFlip, Tint = new Color(0.52f, 0.92f, 1f, 0.36f), TicksLeft = 7, MaxTicks = 7 });
+                    Color wCol = tigG ? new Color(1f, 0.46f, 0.24f, 0.42f) : new Color(0.52f, 0.92f, 1f, 0.38f);
+                    _ghosts.Add(new AfterimageGhost { Sheet = pSheet, FrameIdx = ghostRenderFrame, TotalFrames = ghostTotalFrames, FootPos = fp, DrawSize = 66f, FlipH = spinFlip, Tint = wCol, TicksLeft = 7, MaxTicks = 7 });
                 }
                 else if (esP == 2)
                 {
-                    _ghosts.Add(new AfterimageGhost { Sheet = pSheet, FrameIdx = ghostRenderFrame, TotalFrames = ghostTotalFrames, FootPos = fp, DrawSize = 66f, FlipH = pl.Facing < 0, Tint = new Color(1f, 0.55f, 0.15f, 0.65f), TicksLeft = 9, MaxTicks = 9 });
+                    Color uCol = drgG ? new Color(0.42f, 0.92f, 1f, 0.68f) : (tigG ? new Color(1f, 0.32f, 0.18f, 0.70f) : new Color(1f, 0.78f, 0.24f, 0.68f));
+                    _ghosts.Add(new AfterimageGhost { Sheet = pSheet, FrameIdx = ghostRenderFrame, TotalFrames = ghostTotalFrames, FootPos = fp, DrawSize = 66f, FlipH = pl.Facing < 0, Tint = uCol, TicksLeft = 9, MaxTicks = 9 });
                 }
             }
         }
@@ -4542,6 +5190,7 @@ public partial class MainGame : Node2D
             if (ev.Kind == "enemy_death")
             {
                 bool isBoss = ev.Radius >= 1000f;
+                if (isBoss) _shakeMag = MathF.Max(_shakeMag, 8.2f);
                 int rawKind = (int)MathF.Round(isBoss ? (ev.Radius - 1000f) : ev.Radius);
                 float h = isBoss ? 68f : 34f;
                 float w = isBoss ? 66f : 32f;
@@ -4554,7 +5203,7 @@ public partial class MainGame : Node2D
                     BossKind = isBoss ? (BossKind)rawKind : BossKind.None,
                     VisualKind = isBoss ? MobVisualKind.Slime : (MobVisualKind)rawKind,
                     Facing = ev.Facing,
-                    Name = ev.Text,
+                    Name = ev.Text ?? "",
                     TicksLeft = mt,
                     MaxTicks = mt
                 });
@@ -4562,7 +5211,7 @@ public partial class MainGame : Node2D
             }
             if (ev.Kind == "pet_acquire")
             {
-                _petAcquireBannerText = ev.Text;
+                _petAcquireBannerText = ev.Text ?? "";
                 int specIdx = Math.Clamp((int)MathF.Round(ev.Radius), 0, PetCatalog.All.Length - 1);
                 _petAcquireBannerLineId = PetCatalog.All[specIdx].LineId;
                 _petAcquireBannerTicks = 210;
@@ -4573,15 +5222,11 @@ public partial class MainGame : Node2D
             if (ev.Kind == "sfx_coin") { PlaySfx("pickup_coin", 0.07f, -5f, 40); continue; }
             if (ev.Kind == "loot_feed")
             {
-                Color dot = ev.Text.Contains("神兵") || ev.Text.Contains("传说") ? new Color("#f59e0b")
-                    : (ev.Text.Contains("幸运") ? new Color("#38bdf8")
-                    : (ev.Text.Contains("金币") ? new Color("#facc15") : new Color("#4ade80")));
-                _lootFeed.Add(new LootFeedEntry { Text = ev.Text, DotColor = dot, TicksLeft = 200 });
-                if (_lootFeed.Count > 4) _lootFeed.RemoveAt(0);
+                // 战斗地图右侧不显示物资拾取提示列表，保持右侧视野清爽干净
                 continue;
             }
             if (ev.Kind == "sfx_loot") { PlaySfx("pickup_loot", 0.04f, -4f, 60); continue; }
-            if (ev.Kind == "toast") { ShowToast(ev.Text, new Color("#fde047")); continue; }
+            if (ev.Kind == "toast") { ShowToast(ev.Text ?? "", new Color("#fde047")); continue; }
 
             if (ev.Kind == "crit") PlaySfx("crit", 0.06f, -3f, 45);
             else if (ev.Kind == "dmg") PlaySfx("hit", 0.08f, -6f, 45);
@@ -4591,9 +5236,18 @@ public partial class MainGame : Node2D
             else if (ev.Kind == "pet_revive") PlaySfx("heal", 0.04f, -3f, 80);
             else if (ev.Kind == "pet_down") PlaySfx("block", 0.05f, -5f, 60);
             else if (ev.Kind == "pet_dmg") PlaySfx("hit", 0.10f, -5.0f, 50);
-            else if (ev.Kind is "slash" or "whirl_spark" or "thrust_spark" or "tiger_claw_burst") PlaySfx("slash", 0.08f, -4.5f, 55);
-            else if (ev.Kind is "heavy_slash" or "pet_quake" or "tiger_roar" or "tiger_emperor_roar") PlaySfx("heavy_slash", 0.05f, ev.Kind == "tiger_emperor_roar" ? -1.5f : -2.5f, 65);
-            else if (ev.Kind == "earth_shatter") PlaySfx("earth_shatter", 0.04f, -1f, 80);
+            else if (ev.Kind is "archer_shot_muzzle" or "archer_triple_muzzle") PlaySfx(_sfxBank.ContainsKey("bow_twang") ? "bow_twang" : "slash", 0.07f, -3.8f, 35);
+            else if (ev.Kind is "archer_fourth_shot" or "archer_pierce_skill") PlaySfx(_sfxBank.ContainsKey("arrow_pierce") ? "arrow_pierce" : "heavy_slash", 0.05f, ev.Kind == "archer_pierce_skill" ? -1.5f : -2.8f, 45);
+            else if (ev.Kind is "archer_falcon_cast" or "archer_sky_volley") PlaySfx(_sfxBank.ContainsKey("falcon_cast") ? "falcon_cast" : "magic_cast", 0.04f, -2.2f, 50);
+            else if (ev.Kind is "slash" or "whirl_spark" or "thrust_spark" or "tiger_claw_burst" or "arrow_dagger_stab" or "unarmed_strike") PlaySfx("slash", 0.08f, -4.5f, 55);
+            else if (ev.Kind is "heavy_slash" or "pet_quake" or "tiger_roar" or "tiger_emperor_roar" or "archer_fist_smash" or "boss_spore_burst" or "boss_carrot_cyclone" or "boss_viper_rush" or "boss_cudgel_spin") PlaySfx("heavy_slash", 0.05f, ev.Kind == "tiger_emperor_roar" ? -1.5f : -2.5f, 65);
+            else if (ev.Kind == "archer_vortex_spawn") PlaySfx("magic_cast", 0.05f, -3.0f, 55);
+            else if (ev.Kind == "archer_feather_mirage") PlaySfx("blink", 0.06f, -3.5f, 55);
+            else if (ev.Kind == "archer_rain_impact") PlaySfx("hit", 0.12f, -6.5f, 35);
+            else if (ev.Kind is "earth_shatter" or "sw_ult_impact" or "boss_crag_impact" or "boss_arcane_impact" or "boss_totem_impact" or "boss_vine_erupt") PlaySfx("earth_shatter", 0.04f, -1f, 80);
+            else if (ev.Kind == "sw_ult_pillar") PlaySfx("heavy_slash", 0.05f, -1.8f, 62);
+            else if (ev.Kind == "sw_ult_condense") PlaySfx("magic_cast", 0.04f, 1.4f, 55);
+            else if (ev.Kind == "boss_earth_spike") PlaySfx("heavy_slash", 0.05f, -2.5f, 65);
             else if (ev.Kind is "earth_spike" or "fire_pillar" or "star_summon" or "nova" or "meteor" or "star_nova" or "dragon_breath" or "dragon_emperor_breath") PlaySfx("magic_cast", 0.06f, ev.Kind == "dragon_emperor_breath" ? -1.5f : -3.5f, 60);
             else if (ev.Kind is "god_holy_wave" or "god_dragon_flame" or "god_shadow_rend" or "god_nightfall_fang" or "god_dragon_cleave" or "god_star_burst" or "god_phoenix_nova" or "god_eclipse_siph") PlaySfx("crit", 0.04f, -2f, 40);
             else if (ev.Kind == "blink") PlaySfx("blink", 0.05f, -4f, 60);
@@ -4603,7 +5257,7 @@ public partial class MainGame : Node2D
                 PlaySfx("levelup", 0f, -1.5f, 60);
                 _shakeMag = MathF.Max(_shakeMag, 3.2f);
                 Color fc = ev.Radius < 1.5f ? new Color("#7dd3fc") : new Color("#fde047");
-                SpawnFloatingCombatText(ev.X, ev.Y - 62f, ev.Text, fc, 1.32f, 64, allowFan: false);
+                SpawnFloatingCombatText(ev.X, ev.Y - 62f, ev.Text ?? "", fc, 1.32f, 64, allowFan: false);
                 continue;
             }
             else if (ev.Kind == "fusion_touchdown")
@@ -4611,6 +5265,12 @@ public partial class MainGame : Node2D
                 PlaySfx("magic_cast", 0.04f, -2.5f, 40);
                 _shakeMag = MathF.Max(_shakeMag, 3.6f);
                 _bursts.Add(new VfxBurst { Kind = ev.Kind, Pos = new Vector2(ev.X, ev.Y), Radius = ev.Radius, Facing = ev.Facing, MaxTicks = 20 });
+                continue;
+            }
+            else if (ev.Kind == "double_jump_ripple")
+            {
+                PlaySfx("blink", 0.14f, -8.5f, 30);
+                _bursts.Add(new VfxBurst { Kind = ev.Kind, Pos = new Vector2(ev.X, ev.Y), Radius = ev.Radius, Facing = ev.Facing, MaxTicks = 22 });
                 continue;
             }
             else if (ev.Kind == "fusion_dragon_jump")
@@ -4622,7 +5282,9 @@ public partial class MainGame : Node2D
             else if (ev.Kind is "fusion_frost_slash" or "fusion_tiger_slash")
             {
                 PlaySfx("slash", 0.07f, -4.0f, 45);
-                _bursts.Add(new VfxBurst { Kind = ev.Kind, Pos = new Vector2(ev.X, ev.Y), Radius = ev.Radius, Facing = ev.Facing, MaxTicks = 14 });
+                bool isHeavyFin = !string.IsNullOrEmpty(ev.Text) && (ev.Text.EndsWith("_finisher") || ev.Text is "gs" or "axe");
+                int dur = isHeavyFin ? 17 : 14;
+                _bursts.Add(new VfxBurst { Kind = ev.Kind, Pos = new Vector2(ev.X, ev.Y), Radius = ev.Radius, Facing = ev.Facing, Text = ev.Text ?? "", MaxTicks = dur });
                 continue;
             }
             else if (ev.Kind == "fusion_revert")
@@ -4651,7 +5313,7 @@ public partial class MainGame : Node2D
                     Pos = revFloatPos,
                     PrevPos = revFloatPos,
                     Vel = new Vector2(0f, -0.95f),
-                    Text = ev.Text,
+                    Text = ev.Text ?? "",
                     Color = fcol,
                     Scale = ev.Kind == "hero_revive" ? 1.28f : 1.05f,
                     TicksLeft = ev.Kind == "hero_revive" ? 68 : 54,
@@ -4663,10 +5325,10 @@ public partial class MainGame : Node2D
             if (ev.Kind is "dmg" or "player_dmg" or "crit" or "miss" or "heal" or "block" or "levelup" or "pet_dmg" or "burn_dmg" or "poison_dmg" or "codex_unlock" or "pet_mutate")
             {
                 if (ev.Kind == "codex_unlock")
-                    ShowToast(ev.Text, new Color("#fde047"));
+                    ShowToast(ev.Text ?? "", new Color("#fde047"));
                 if (ev.Kind == "pet_mutate")
                 {
-                    ShowToast(ev.Text, new Color("#f0abfc"));
+                    ShowToast(ev.Text ?? "", new Color("#f0abfc"));
                     _bursts.Add(new VfxBurst { Kind = "star_nova", Pos = new Vector2(ev.X, ev.Y), Radius = ev.Radius > 0 ? ev.Radius : 96f, Facing = 1, MaxTicks = 42 });
                     SpawnSkillParticles("pet_revive", new Vector2(ev.X, ev.Y), 84f, 1);
                 }
@@ -4699,10 +5361,10 @@ public partial class MainGame : Node2D
                 int fTicks = ev.Kind is "levelup" or "pet_mutate" ? 75 : 48;
                 float fScale = ev.Kind == "levelup" ? 1.55f : (ev.Kind == "pet_mutate" ? 1.38f : (ev.Kind == "crit" ? 1.42f : 1.0f));
                 bool allowFan = ev.Kind is not ("levelup" or "pet_mutate");
-                SpawnFloatingCombatText(ev.X, ev.Y, ev.Text, col, fScale, fTicks, allowFan);
-                if (ev.Kind == "crit" && Time.GetTicksMsec() - _lastCritShakeMs >= 133)
+                SpawnFloatingCombatText(ev.X, ev.Y, ev.Text ?? "", col, fScale, fTicks, allowFan);
+                if (ev.Kind == "crit" && _world.CurrentTick - _lastCritShakeTick >= 8)
                 {
-                    _lastCritShakeMs = Time.GetTicksMsec();
+                    _lastCritShakeTick = _world.CurrentTick;
                     _shakeMag = MathF.Max(_shakeMag, 2.8f);
                 }
             }
@@ -4714,18 +5376,42 @@ public partial class MainGame : Node2D
                 _bursts.Add(new VfxBurst
                 {
                     Kind = "boss_phase2",
-                    Text = ev.Text,
+                    Text = ev.Text ?? "",
                     Pos = new Vector2(ev.X, ev.Y + 36f),
                     Radius = MathF.Max(96f, ev.Radius),
                     Facing = ev.Facing,
                     MaxTicks = 34
                 });
             }
-            else if (ev.Kind is "hit_spark" or "enemy_proj_hit" or "slash" or "heavy_slash" or "run_attack" or "whirl_spark" or "thrust_spark" or "earth_charge" or "earth_shatter" or "earth_spike" or "fire_pillar" or "blink" or "blink_streak" or "star_summon" or "star_hit" or "nova" or "meteor" or "star_nova" or "pet_quake" or "dragon_breath" or "dragon_emperor_breath" or "tiger_claw_burst" or "tiger_roar" or "tiger_emperor_roar" or "poise_break" or "boss_blink_warn" or "god_aegis" or "god_codex" or "god_banner" or "god_holy_wave" or "god_dragon_flame" or "god_shadow_rend" or "god_nightfall_fang" or "god_dragon_cleave" or "god_star_burst" or "god_phoenix_nova" or "god_eclipse_siph")
+            else if (ev.Kind is "unarmed_strike" or "arrow_dagger_stab" or "archer_fist_smash" or "archer_shot_muzzle" or "archer_triple_muzzle" or "archer_fourth_shot" or "archer_pierce_skill" or "archer_falcon_cast" or "archer_vortex_spawn" or "archer_feather_mirage" or "archer_sky_volley" or "archer_rain_impact" or "fire_pillar_core" or "sw_ult_condense" or "sw_ult_impact" or "sw_ult_pillar" or "boss_crag_impact" or "boss_arcane_impact" or "boss_earth_spike" or "boss_spore_burst" or "boss_carrot_cyclone" or "boss_totem_impact" or "boss_vine_erupt" or "boss_viper_rush" or "boss_cudgel_spin" or "hit_spark" or "enemy_proj_hit" or "slash" or "heavy_slash" or "run_attack" or "whirl_spark" or "thrust_spark" or "earth_charge" or "earth_shatter" or "earth_spike" or "fire_pillar" or "blink" or "blink_streak" or "star_summon" or "star_hit" or "nova" or "meteor" or "star_nova" or "pet_quake" or "dragon_breath" or "dragon_emperor_breath" or "tiger_claw_burst" or "tiger_roar" or "tiger_emperor_roar" or "poise_break" or "boss_blink_warn" or "god_aegis" or "god_codex" or "god_banner" or "god_holy_wave" or "god_dragon_flame" or "god_shadow_rend" or "god_nightfall_fang" or "god_dragon_cleave" or "god_star_burst" or "god_phoenix_nova" or "god_eclipse_siph")
             {
                 int mt = ev.Kind switch
                 {
+                    "archer_fist_smash" => 22,
+                    "archer_feather_mirage" => 22,
+                    "archer_sky_volley" => 22,
+                    "archer_vortex_spawn" => 18,
+                    "archer_pierce_skill" => 18,
+                    "archer_fourth_shot" => 16,
+                    "archer_falcon_cast" => 12,
+                    "archer_shot_muzzle" => 9,
+                    "archer_triple_muzzle" => 14,
+                    "archer_rain_impact" => 14,
+                    "arrow_dagger_stab" => 15,
+                    "unarmed_strike" => 14,
                     "earth_shatter" => 32,
+                    "sw_ult_impact" => 32,
+                    "sw_ult_pillar" => 28,
+                    "sw_ult_condense" => 14,
+                    "boss_crag_impact" => 28,
+                    "boss_arcane_impact" => 28,
+                    "boss_totem_impact" => 28,
+                    "boss_earth_spike" => 24,
+                    "boss_spore_burst" => 26,
+                    "boss_carrot_cyclone" => 22,
+                    "boss_vine_erupt" => 26,
+                    "boss_viper_rush" => 20,
+                    "boss_cudgel_spin" => 24,
                     "dragon_emperor_breath" => 32,
                     "tiger_emperor_roar" => 32,
                     "tiger_roar" => 26,
@@ -4735,12 +5421,13 @@ public partial class MainGame : Node2D
                     "pet_quake" => 26,
                     "star_nova" => 24,
                     "dragon_breath" => 22,
-                    "run_attack" => 16,
+                    "run_attack" => 18,
                     "meteor" => 24,
                     "nova" => 22,
+                    "fire_pillar_core" => 28,
                     "fire_pillar" => 30,
                     "earth_spike" => 24,
-                    "star_summon" => 22,
+                    "star_summon" => 24,
                     "heavy_slash" => 18,
                     "blink" => 18,
                     "blink_streak" => 14,
@@ -4766,20 +5453,29 @@ public partial class MainGame : Node2D
                 float burstAngle = 0f;
                 if ((ev.Kind == "dragon_breath" || ev.Kind == "dragon_emperor_breath") && !string.IsNullOrEmpty(ev.Text))
                     float.TryParse(ev.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out burstAngle);
+                string safeEvText = ev.Text ?? "";
                 _bursts.Add(new VfxBurst
                 {
                     Kind = ev.Kind,
-                    Text = ev.Text,
+                    Text = safeEvText,
                     Pos = new Vector2(ev.X, ev.Y),
                     Radius = ev.Radius,
                     AngleRad = burstAngle,
                     Facing = ev.Facing,
                     MaxTicks = mt
                 });
-                SpawnSkillParticles(ev.Kind, new Vector2(ev.X, ev.Y), ev.Radius, ev.Facing);
+                SpawnSkillParticles(ev.Kind, new Vector2(ev.X, ev.Y), ev.Radius, ev.Facing, safeEvText);
                 if (ev.Kind == "poise_break") _shakeMag = MathF.Max(_shakeMag, 8.5f);
-                else if (ev.Kind == "earth_shatter") _shakeMag = MathF.Max(_shakeMag, 12f);
+                else if (ev.Kind is "earth_shatter" or "sw_ult_impact") _shakeMag = MathF.Max(_shakeMag, 12.5f);
+                else if (ev.Kind == "sw_ult_pillar") _shakeMag = MathF.Max(_shakeMag, 6.2f);
+                else if (ev.Kind is "boss_crag_impact" or "boss_arcane_impact") _shakeMag = MathF.Max(_shakeMag, 9.5f);
+                else if (ev.Kind is "boss_totem_impact" or "boss_vine_erupt") _shakeMag = MathF.Max(_shakeMag, 7.2f);
+                else if (ev.Kind is "boss_spore_burst" or "boss_carrot_cyclone" or "boss_viper_rush" or "boss_cudgel_spin") _shakeMag = MathF.Max(_shakeMag, 5.4f);
+                else if (ev.Kind == "boss_earth_spike") _shakeMag = MathF.Max(_shakeMag, 5.5f);
                 else if (ev.Kind == "heavy_slash") _shakeMag = MathF.Max(_shakeMag, 7f);
+                else if (ev.Kind == "archer_fist_smash") _shakeMag = MathF.Max(_shakeMag, 6.2f);
+                else if (ev.Kind == "archer_pierce_skill") _shakeMag = MathF.Max(_shakeMag, 4.6f);
+                else if (ev.Kind == "archer_sky_volley") _shakeMag = MathF.Max(_shakeMag, 5.6f);
                 else if (ev.Kind is "fire_pillar" or "earth_spike" or "pet_quake" or "dragon_emperor_breath" or "tiger_roar" or "tiger_emperor_roar") _shakeMag = MathF.Max(_shakeMag, 4.5f);
                 else if (ev.Kind == "star_nova") _shakeMag = MathF.Max(_shakeMag, 2.5f);
                 else if (ev.Kind == "blink_streak")
@@ -4801,11 +5497,7 @@ public partial class MainGame : Node2D
             fl.TicksLeft--;
             if (fl.TicksLeft <= 0) _floats.RemoveAt(i);
         }
-        for (int i = _lootFeed.Count - 1; i >= 0; i--)
-        {
-            _lootFeed[i].TicksLeft--;
-            if (_lootFeed[i].TicksLeft <= 0) _lootFeed.RemoveAt(i);
-        }
+
         for (int i = _bursts.Count - 1; i >= 0; i--)
         {
             _bursts[i].Ticks++;
@@ -4834,10 +5526,17 @@ public partial class MainGame : Node2D
         for (int i = 0; i < _world.Orbs.Pool.Length; i++)
         {
             var o = _world.Orbs.Pool[i];
-            if (!o.Active) { _orbTrails.Remove(i); continue; }
-            if (!_orbTrails.TryGetValue(i, out var trail)) { trail = new List<Vector2>(); _orbTrails[i] = trail; }
+            if (!o.Active || o.Phase == OrbPhase.Orbit)
+            {
+                if (_orbTrails.TryGetValue(i, out var idleTrail) && idleTrail.Count > 0)
+                    idleTrail.Clear();
+                if (!o.Active) _prevOrbPos.Remove(i);
+                continue;
+            }
+            if (!_orbTrails.TryGetValue(i, out var trail)) { trail = new List<Vector2>(16); _orbTrails[i] = trail; }
+            if (trail.Count == 0) _prevOrbPos[i] = new Vector2(o.Pos.X, o.Pos.Y); // Snap first homing frame so recycled slots never streak!
             trail.Add(new Vector2(o.Pos.X, o.Pos.Y));
-            if (trail.Count > 10) trail.RemoveAt(0);
+            if (trail.Count > 15) trail.RemoveAt(0);
         }
 
         // Cap VFX lists to keep 60fps silky smooth even in intense 2P + Boss fights
@@ -4891,9 +5590,15 @@ public partial class MainGame : Node2D
                 for (int i = 0; i < _world.Players.Count; i++) sumX += _world.Players[i].Pos.X + _world.Players[i].Width * 0.5f;
                 aliveCnt = _world.Players.Count;
             }
+            float rawMaxCam = _world.MaxCameraX;
+            if (_world.IsSafeTown || rawMaxCam < _smoothedMaxCamX || _smoothedMaxCamX <= 1f)
+                _smoothedMaxCamX = rawMaxCam;
+            else
+                _smoothedMaxCamX = Mathf.MoveToward(_smoothedMaxCamX, rawMaxCam, 18f);
+
             float avgX = sumX / aliveCnt;
             float lookAhead = _world.Players.Count == 1 ? _world.Players[0].Facing * 64f : 0f;
-            float targetCam = Math.Clamp(avgX + lookAhead - 640f, 0f, _world.MaxCameraX);
+            float targetCam = Math.Clamp(avgX + lookAhead - 640f, 0f, _smoothedMaxCamX);
 
             // 2P Rescue Deadzone: keep camera steady while alive player walks inside viewport toward a screen-pinned downed partner!
             if (_world.Players.Count >= 2 && aliveCnt == 1 && alivePl != null && deadPl != null)
@@ -4907,7 +5612,7 @@ public partial class MainGame : Node2D
             }
 
             float nextCam = Mathf.Lerp(_camX, targetCam, 0.11f);
-            _camX = Math.Clamp(_camX + Math.Clamp(nextCam - _camX, -14f, 14f), 0f, _world.MaxCameraX);
+            _camX = Math.Clamp(_camX + Math.Clamp(nextCam - _camX, -14f, 14f), 0f, _smoothedMaxCamX);
             _world.SyncCameraX(_camX);
         }
         _shakeMag *= 0.82f;
@@ -4933,7 +5638,7 @@ public partial class MainGame : Node2D
         bool interpActive = _mode == ScreenMode.Playing && !_world.IsPaused && !_settingsMenuOpen && !_demoRecordMode && !_gearAuditMode && !_combatAuditMode;
         float interpFrac = interpActive ? Math.Clamp((float)Engine.GetPhysicsInterpolationFraction(), 0f, 1f) : 1f;
         _renderInterpFrac = interpFrac;
-        float renderCamX = Mathf.Lerp(_prevCamX, _camX, interpFrac);
+        float renderCamX = MathF.Abs(_camX - _prevCamX) > 64f ? _camX : Mathf.Lerp(_prevCamX, _camX, interpFrac);
         bool shakeActive = _shakeMag > 0f && _mode == ScreenMode.Playing && !_world.IsPaused && !_settingsMenuOpen;
         float shakeX = shakeActive ? MathF.Sin(_simRenderSec * 90f) * _shakeMag * 0.65f : 0f;
         float shakeY = shakeActive ? MathF.Cos(_simRenderSec * 130f) * _shakeMag : 0f;
@@ -4969,6 +5674,7 @@ public partial class MainGame : Node2D
         {
             DrawPlayerSprite(_world.Players[pi]);
         }
+        DrawGaleVortices();
         DrawProjectilesAndOrbs();
         DrawBursts();
         DrawParticles();
@@ -4978,24 +5684,18 @@ public partial class MainGame : Node2D
         DrawSetTransform(Vector2.Zero);
         DrawHud();
         if (_world.StageCleared && !_world.IsSafeTown && !_settingsMenuOpen) DrawStageClearBanner();
-        if (!_onboardingHintDismissed && _world.CurrentChapter <= 1 && _mode == ScreenMode.Playing && !_settingsMenuOpen)
-        {
-            Rect2 hintR = new(382f, 591f, 516f, 34f);
-            DrawRibbonBanner(hintR, new Color(1f, 1f, 1f, 0.94f));
-            DrawStringShadow(new Vector2(hintR.Position.X + 24f, hintR.Position.Y + 21.5f),
-                "A/D 移动 · J 攻击 · K 跳跃 · L 突进 · C 换武 · 1-4 技能  [点击隐藏]",
-                11, new Color("#fef3c7"), HorizontalAlignment.Center, hintR.Size.X - 48f);
-        }
+        DrawFloatingOnboardingGuideScroll();
         if (_world.ShowGoPrompt) DrawWaveGoPrompt();
         if (_world.StageFailed) DrawStageFailedModal();
+        if (_mode == ScreenMode.WorldMapModal || IsActiveModalReturningToWorldMap()) DrawWorldMapModal();
         if (_mode == ScreenMode.ForgeModal) DrawForgeModal();
         if (_mode == ScreenMode.BagModal) DrawBagModal();
         if (_mode == ScreenMode.ShopModal) DrawShopModal();
         if (_mode == ScreenMode.PetModal) DrawPetModal();
-        if (_mode == ScreenMode.WorldMapModal) DrawWorldMapModal();
         if (_petAcquireBannerTicks > 0 && _mode == ScreenMode.Playing) DrawPetAcquireBanner();
         if (_mode == ScreenMode.SaveLoadModal) DrawSaveLoadModal();
         if (_mode == ScreenMode.KeybindModal) DrawKeybindModal();
+        DrawAdventureGuideCompendiumModal();
         DrawUpdateModal();
         DrawToastBanner();
     }
@@ -5111,33 +5811,56 @@ public partial class MainGame : Node2D
     private void DrawSafeVillageProps()
     {
         float gy = SimulationWorld.GroundY + 4f;
+        string actKey  = _input.GetKeyLabel("sys_interact");
+        string shopKey = _input.GetKeyLabel("sys_shop");
+        string bagKey  = _input.GetKeyLabel("sys_bag");
+        string mapKey  = _input.GetKeyLabel("sys_map");
+
+        // 1) Left Village Pavilion: 神兵商店 (First-Class Peer of Bag & Blacksmith!)
+        if (_propShopNpc != null)
+        {
+            float h = 168f;
+            float w = h * (_propShopNpc.GetWidth() / (float)_propShopNpc.GetHeight());
+            DrawPerspectiveEllipseFilled(new Vector2(VillageShopCenterX, gy - 2f), w * 0.44f, 10f, new Color(0f, 0f, 0f, 0.24f));
+            DrawTextureRect(_propShopNpc, new Rect2(VillageShopCenterX - w * 0.5f, gy - h, w, h), false);
+            bool nearShop = _world.Players.Any(p => MathF.Abs((p.Pos.X + p.Width * 0.5f) - VillageShopCenterX) <= 155f);
+            string shopLabel = nearShop ? $"神兵商店 [按{actKey}/{shopKey}选购]" : $"神兵商店 [按{shopKey}直达]";
+            float pw = Math.Clamp(shopLabel.Length * 9.6f + 34f, 152f, 214f);
+            Rect2 shopSign = new(VillageShopCenterX - pw * 0.5f, gy - h - 27f, pw, 26f);
+            DrawRibbonBanner(shopSign);
+            DrawStringShadow(new Vector2(shopSign.Position.X, shopSign.Position.Y + 17.5f), shopLabel, 11, new Color("#fef08a"), HorizontalAlignment.Center, shopSign.Size.X);
+        }
+
+        // 2) Center Village Pavilion: 神兵铁匠铺
         if (_propBlacksmithNpc != null)
         {
             float h = 166f;
             float w = h * (_propBlacksmithNpc.GetWidth() / (float)_propBlacksmithNpc.GetHeight());
-            DrawTextureRect(_propBlacksmithNpc, new Rect2(520f - w * 0.5f, gy - h, w, h), false);
-            bool nearSmith = _world.Players.Any(p => MathF.Abs((p.Pos.X + p.Width * 0.5f) - 520f) <= 165f);
-            string smithLabel = nearSmith ? "神兵铁匠铺 [按F强化]" : "神兵铁匠铺";
-            float pw = nearSmith ? 166f : 112f;
-            Rect2 smithSign = new(520f - pw * 0.5f, gy - h - 27f, pw, 26f);
+            DrawTextureRect(_propBlacksmithNpc, new Rect2(VillageSmithCenterX - w * 0.5f, gy - h, w, h), false);
+            bool nearSmith = _world.Players.Any(p => MathF.Abs((p.Pos.X + p.Width * 0.5f) - VillageSmithCenterX) <= 155f);
+            string smithLabel = nearSmith ? $"神兵铁匠铺 [按{actKey}强化/镶嵌]" : $"神兵铁匠铺 [走近按{actKey}]";
+            float pw = Math.Clamp(smithLabel.Length * 9.6f + 34f, 152f, 218f);
+            Rect2 smithSign = new(VillageSmithCenterX - pw * 0.5f, gy - h - 27f, pw, 26f);
             DrawRibbonBanner(smithSign);
             DrawStringShadow(new Vector2(smithSign.Position.X, smithSign.Position.Y + 17.5f), smithLabel, 11, new Color("#fde047"), HorizontalAlignment.Center, smithSign.Size.X);
         }
 
+        // 3) Right Village Pavilion: 背包管家
         if (_propKeeperNpc != null)
         {
             float h = 162f;
             float w = h * (_propKeeperNpc.GetWidth() / (float)_propKeeperNpc.GetHeight());
-            DrawTextureRect(_propKeeperNpc, new Rect2(960f - w * 0.5f, gy - h, w, h), false);
-            bool nearKeeper = _world.Players.Any(p => MathF.Abs((p.Pos.X + p.Width * 0.5f) - 960f) <= 165f);
-            string keeperLabel = nearKeeper ? "背包管家 [按F/B整理]" : "背包管家 [按B整理]";
-            Rect2 keeperSign = new(960f - 82f, gy - h - 27f, 164f, 26f);
+            DrawTextureRect(_propKeeperNpc, new Rect2(VillageKeeperCenterX - w * 0.5f, gy - h, w, h), false);
+            bool nearKeeper = _world.Players.Any(p => MathF.Abs((p.Pos.X + p.Width * 0.5f) - VillageKeeperCenterX) <= 155f);
+            string keeperLabel = nearKeeper ? $"背包管家 [按{actKey}/{bagKey}整理]" : $"背包管家 [按{bagKey}整理]";
+            float pw = Math.Clamp(keeperLabel.Length * 9.6f + 34f, 152f, 214f);
+            Rect2 keeperSign = new(VillageKeeperCenterX - pw * 0.5f, gy - h - 27f, pw, 26f);
             DrawRibbonBanner(keeperSign);
             DrawStringShadow(new Vector2(keeperSign.Position.X, keeperSign.Position.Y + 17.5f), keeperLabel, 11, new Color("#fef3c7"), HorizontalAlignment.Center, keeperSign.Size.X);
         }
 
         bool nearPortal = _world.Players.Any(p => p.Pos.X > 1650f);
-        DrawPortalVisual(new Vector2(1860f, gy), Colors.White, nearPortal ? "[Enter / G] 开启世界地图" : "冒险传送门");
+        DrawPortalVisual(new Vector2(VillagePortalCenterX, gy), Colors.White, nearPortal ? $"[Enter / {mapKey}] 开启世界大地图" : $"冒险传送门 [按{mapKey}]");
     }
 
     private void DrawWildPortals()
@@ -5145,11 +5868,13 @@ public partial class MainGame : Node2D
         float gy = SimulationWorld.GroundY + 4f;
         // Only right-side exit portal in combat stages (return to map/village is cleanly in Settings menu)
         bool canAdvance = _world.StageCleared;
-        bool nearRight = _world.Players.Any(p => p.Pos.X > _world.WorldWidth - 175f);
+        bool nearRight = false;
+        for (int pi = 0; pi < _world.Players.Count; pi++)
+            if (_world.Players[pi].Pos.X > _world.WorldWidth - 175f) { nearRight = true; break; }
         Color rightTint = canAdvance ? Colors.White : new Color(1f, 0.55f, 0.35f, 0.55f);
         string? rightPrompt = nearRight
             ? (canAdvance
-                ? "步入传送门 / [Enter] 返回世界大地图"
+                ? $"步入传送门 / [Enter / {_input.GetKeyLabel("sys_map")}] 返回世界大地图"
                 : (_world.HasBoss ? "击败本关 Boss 开启出口传送门" : "清空全部波次开启出口传送门"))
             : null;
         DrawPortalVisual(new Vector2(_world.WorldWidth - 88f, gy), rightTint, rightPrompt);
@@ -5157,16 +5882,17 @@ public partial class MainGame : Node2D
 
     private void DrawPoisonClouds()
     {
-        float tSec = (_world.CurrentTick / 60f);
+        float tSec = _simRenderSec;
         foreach (var c in _world.PoisonClouds)
         {
             bool inGrace = c.ActivationGraceTicks > 0;
+            float graceMax = MathF.Max(1f, c.MaxGraceTicks > 0 ? c.MaxGraceTicks : 45f);
             float gracePulse = inGrace ? (0.52f + 0.26f * MathF.Sin(tSec * 16f)) : 1.0f;
             float a = Math.Clamp(c.TicksLeft / 45f, 0f, 1f) * gracePulse;
             float drift = MathF.Sin(tSec * 2.0f + c.X * 0.03f) * 4.5f;
             float surfY = _world.GetSurfaceYBelow(c.X, c.Y + 26f);
             Vector2 gAnchor = new(c.X, MathF.Min(surfY, SimulationWorld.GroundY - 2f));
-            float riseFactor = inGrace ? Math.Clamp(1f - (c.ActivationGraceTicks / 45f) * 0.55f, 0.45f, 1f) : 1.0f;
+            float riseFactor = inGrace ? Math.Clamp(1f - (c.ActivationGraceTicks / graceMax) * 0.55f, 0.45f, 1f) : 1.0f;
             if (_texSoftRadialGlow != null)
             {
                 Color baseWash = inGrace ? new Color(0.88f, 0.96f, 0.28f, 0.26f * a) : new Color(0.32f, 0.90f, 0.20f, 0.28f * a);
@@ -5247,10 +5973,9 @@ public partial class MainGame : Node2D
     /// </summary>
     private Texture2D? GetEquippedHeroSheet(PlayerEntity p)
     {
-        bool isMage = p.Class == PlayerClass.Mage;
-        var fallback = isMage ? _sheetMage : _sheetSwordsman;
-        var baseImg = isMage ? _baseMageImg : _baseSwordsmanImg;
-        var maskImg = isMage ? _maskMageImg : _maskSwordsmanImg;
+        var fallback = p.Class == PlayerClass.Mage ? _sheetMage : (p.Class == PlayerClass.Archer ? _sheetArcher : _sheetSwordsman);
+        var baseImg = p.Class == PlayerClass.Mage ? _baseMageImg : (p.Class == PlayerClass.Archer ? _baseArcherImg : _baseSwordsmanImg);
+        var maskImg = p.Class == PlayerClass.Mage ? _maskMageImg : (p.Class == PlayerClass.Archer ? _maskArcherImg : _maskSwordsmanImg);
         if (baseImg == null || maskImg == null) return fallback;
 
         var eqHelm  = GetEquippedSlotItem(p, EquipSlot.Helmet);
@@ -5266,7 +5991,7 @@ public partial class MainGame : Node2D
         if (hKey < 0 && aKey < 0 && cKey < 0 && bKey < 0)
             return fallback;
 
-        int cacheKey = (isMage ? 1 : 0) | ((hKey + 1) << 1) | ((aKey + 1) << 5) | ((cKey + 1) << 9) | ((bKey + 1) << 13);
+        int cacheKey = ((int)p.Class & 0x3) | ((hKey + 1) << 2) | ((aKey + 1) << 6) | ((cKey + 1) << 10) | ((bKey + 1) << 14);
         if (_equippedSheetCache.TryGetValue(cacheKey, out var cached))
             return cached;
 
@@ -5334,7 +6059,7 @@ public partial class MainGame : Node2D
         }
 
         // For Swordsman with Helmet equipped: select 1 of 4 COMPLETELY DIFFERENT hand-painted open-face helmet models by tier!
-        if (!isMage && hKey >= 0)
+        if (p.Class == PlayerClass.Swordsman && hKey >= 0)
         {
             (Image? hImg, int hs, float xFrac, int yOff, float hr, float hg, float hb) = (Rarity)hKey switch
             {
@@ -5412,8 +6137,188 @@ public partial class MainGame : Node2D
         }
 
         baked.SetData(w, h, false, Image.Format.Rgba8, srcBytes);
-        var tex = ImageTexture.CreateFromImage(baked);
+        var tex = CreateMipmappedHeroTexture(baked);
+        if (_equippedSheetCache.Count >= 36)
+        {
+            int evictK = 0; bool found = false;
+            foreach (var k in _equippedSheetCache.Keys) { evictK = k; found = true; break; }
+            if (found)
+            {
+                if (_equippedSheetCache.TryGetValue(evictK, out var oldTex) && oldTex != null)
+                {
+                    _redBodyAuraCache.Remove(oldTex.GetInstanceId());
+                    oldTex.Dispose();
+                }
+                _equippedSheetCache.Remove(evictK);
+            }
+        }
         _equippedSheetCache[cacheKey] = tex;
+        if (_mode != ScreenMode.Playing) GetHeroRedSilhouetteAuraSheet(tex);
+        return tex;
+    }
+
+    private Texture2D? GetEquippedHeroLocoSheet(PlayerEntity p)
+    {
+        var fallback = p.Class == PlayerClass.Mage ? _sheetMageLoco : (p.Class == PlayerClass.Archer ? _sheetArcherLoco : _sheetSwordsmanLoco);
+        var baseImg = p.Class == PlayerClass.Mage ? _baseMageLocoImg : (p.Class == PlayerClass.Archer ? _baseArcherLocoImg : _baseSwordsmanLocoImg);
+        var maskImg = p.Class == PlayerClass.Mage ? _maskMageLocoImg : (p.Class == PlayerClass.Archer ? _maskArcherLocoImg : _maskSwordsmanLocoImg);
+        if (baseImg == null || maskImg == null) return fallback;
+
+        var eqHelm  = GetEquippedSlotItem(p, EquipSlot.Helmet);
+        var eqArmor = GetEquippedSlotItem(p, EquipSlot.Armor);
+        var eqCape  = GetEquippedSlotItem(p, EquipSlot.Cape);
+        var eqBoots = GetEquippedSlotItem(p, EquipSlot.Boots);
+
+        int hKey = eqHelm != null ? (int)eqHelm.Rarity : -1;
+        int aKey = eqArmor != null ? (int)eqArmor.Rarity : -1;
+        int cKey = eqCape != null ? (int)eqCape.Rarity : -1;
+        int bKey = eqBoots != null ? (int)eqBoots.Rarity : -1;
+
+        if (hKey < 0 && aKey < 0 && cKey < 0 && bKey < 0)
+            return fallback;
+
+        int cacheKey = ((int)p.Class & 0x3) | ((hKey + 1) << 2) | ((aKey + 1) << 6) | ((cKey + 1) << 10) | ((bKey + 1) << 14);
+        if (_equippedLocoSheetCache.TryGetValue(cacheKey, out var cached))
+            return cached;
+
+        var baked = (Image)baseImg.Duplicate();
+        if (baked.GetFormat() != Image.Format.Rgba8)
+            baked.Convert(Image.Format.Rgba8);
+
+        int w = baked.GetWidth();
+        int h = baked.GetHeight();
+        var srcBytes = baked.GetData();
+        byte[] mskBytes;
+        if (maskImg.GetFormat() == Image.Format.Rgba8)
+            mskBytes = maskImg.GetData();
+        else
+        {
+            var mCopy = (Image)maskImg.Duplicate();
+            mCopy.Convert(Image.Format.Rgba8);
+            mskBytes = mCopy.GetData();
+        }
+
+        var hTint = hKey >= 0 ? GetPartRecolorTint((Rarity)hKey) : (1f, 1f, 1f, 1f);
+        var aTint = aKey >= 0 ? GetPartRecolorTint((Rarity)aKey) : (1f, 1f, 1f, 1f);
+        var cTint = cKey >= 0 ? GetPartRecolorTint((Rarity)cKey) : (1f, 1f, 1f, 1f);
+        var bTint = bKey >= 0 ? GetPartRecolorTint((Rarity)bKey, isBoots: true) : (1f, 1f, 1f, 1f);
+
+        int totalPx = Math.Min(w * h, mskBytes.Length / 4);
+        for (int i = 0; i < totalPx; i++)
+        {
+            int o = i * 4;
+            if (mskBytes[o + 3] < 128 || srcBytes[o + 3] < 20) continue;
+            byte mr = mskBytes[o], mgc = mskBytes[o + 1], mb = mskBytes[o + 2];
+            bool apply = false;
+            (float R, float G, float B, float Boost) tn = (1f, 1f, 1f, 1f);
+            if (mr > 128 && mgc > 128) { if (hKey >= 0) { apply = true; tn = hTint; } }
+            else if (mr > 128)         { if (aKey >= 0) { apply = true; tn = aTint; } }
+            else if (mgc > 128)        { if (cKey >= 0) { apply = true; tn = cTint; } }
+            else if (mb > 128)         { if (bKey >= 0) { apply = true; tn = bTint; } }
+            if (!apply) continue;
+            float lum = 0.299f * srcBytes[o] + 0.587f * srcBytes[o + 1] + 0.114f * srcBytes[o + 2];
+            srcBytes[o]     = (byte)Math.Clamp((int)(lum * tn.R * tn.Boost), 0, 255);
+            srcBytes[o + 1] = (byte)Math.Clamp((int)(lum * tn.G * tn.Boost), 0, 255);
+            srcBytes[o + 2] = (byte)Math.Clamp((int)(lum * tn.B * tn.Boost), 0, 255);
+        }
+
+        if (p.Class == PlayerClass.Swordsman && hKey >= 0)
+        {
+            (Image? hImg, int hs, float xFrac, int yOff, float hr, float hg, float hb) = (Rarity)hKey switch
+            {
+                Rarity.Common   => (_pdHelmetT1Img, 104, 0.65f, -2,  1.00f, 1.00f, 1.00f),
+                Rarity.Uncommon => (_pdHelmetT2Img ?? _pdHelmetT1Img, 126, 0.59f, -20, 0.92f, 1.00f, 0.94f),
+                Rarity.Rare     => (_pdHelmetT2Img, 126, 0.59f, -20, 0.96f, 1.00f, 1.06f),
+                Rarity.Epic     => (_pdHelmetT3Img, 136, 0.66f, -24, 1.00f, 1.00f, 1.00f),
+                Rarity.Legend   => (_pdHelmetT4Img, 136, 0.69f, -24, 1.00f, 1.00f, 1.00f),
+                Rarity.Mythic   => (_pdHelmetT4Img, 136, 0.69f, -24, 1.16f, 0.80f, 0.76f),
+                _               => (_pdHelmetT2Img, 126, 0.59f, -20, 1.00f, 1.00f, 1.00f)
+            };
+            if (hImg != null)
+            {
+                int hw = Math.Max(1, (int)MathF.Round(hs * hImg.GetWidth() / (float)hImg.GetHeight()));
+                var hRes = (Image)hImg.Duplicate();
+                if (hRes.GetFormat() != Image.Format.Rgba8) hRes.Convert(Image.Format.Rgba8);
+                hRes.Resize(hw, hs, Image.Interpolation.Lanczos);
+                var hBytes = hRes.GetData();
+
+                // Exact measured per-frame head center & top across 6 Walk frames (0..5) + 6 Run frames (6..11)
+                (int fcx, int htop)[] fMeta12 =
+                {
+                    (149, 22), (150, 20), (150, 19), (149, 19), (148, 21), (148, 21),
+                    (155, 24), (156, 20), (156, 18), (155, 20), (153, 21), (153, 22)
+                };
+                for (int fi = 0; fi < 12; fi++)
+                {
+                    int fx0 = fi * 256;
+                    int fcx = fMeta12[fi].fcx;
+                    int htop = fMeta12[fi].htop;
+                    int yLimit = Math.Min(h, htop + 52);
+                    int xMin = Math.Max(0, fcx - 48);
+                    int xMax = Math.Min(255, fcx + 46);
+                    for (int py = 0; py < yLimit; py++)
+                    {
+                        for (int px = xMin; px <= xMax; px++)
+                        {
+                            int o = (py * w + (fx0 + px)) * 4;
+                            if (srcBytes[o + 3] == 0) continue;
+                            byte rr = srcBytes[o], gg = srcBytes[o + 1], bb = srcBytes[o + 2];
+                            bool isSkin = rr > 175 && gg > 120 && bb > 90 && rr > gg && gg > bb;
+                            bool isEyeWhite = rr > 200 && gg > 200 && bb > 200;
+                            if (!isSkin && !isEyeWhite) srcBytes[o + 3] = 0;
+                        }
+                    }
+                    int ox = (int)MathF.Round(fcx - hw * xFrac);
+                    int oy = htop + yOff;
+                    for (int hy = 0; hy < hs; hy++)
+                    {
+                        int dy = oy + hy;
+                        if (dy < 0 || dy >= h) continue;
+                        for (int hx = 0; hx < hw; hx++)
+                        {
+                            int dx = ox + hx;
+                            if (dx < 0 || dx >= 256) continue;
+                            int ho = (hy * hw + hx) * 4;
+                            byte ha = hBytes[ho + 3];
+                            if (ha < 6) continue;
+                            float sa = ha / 255f;
+                            float sr = Math.Clamp(hBytes[ho] * hr, 0f, 255f);
+                            float sg = Math.Clamp(hBytes[ho + 1] * hg, 0f, 255f);
+                            float sb = Math.Clamp(hBytes[ho + 2] * hb, 0f, 255f);
+                            int dIdx = (dy * w + (fx0 + dx)) * 4;
+                            float da = srcBytes[dIdx + 3] / 255f;
+                            float outA = sa + da * (1f - sa);
+                            if (outA > 0.001f)
+                            {
+                                srcBytes[dIdx]     = (byte)Math.Clamp((int)((sr * sa + srcBytes[dIdx]     * da * (1f - sa)) / outA), 0, 255);
+                                srcBytes[dIdx + 1] = (byte)Math.Clamp((int)((sg * sa + srcBytes[dIdx + 1] * da * (1f - sa)) / outA), 0, 255);
+                                srcBytes[dIdx + 2] = (byte)Math.Clamp((int)((sb * sa + srcBytes[dIdx + 2] * da * (1f - sa)) / outA), 0, 255);
+                                srcBytes[dIdx + 3] = (byte)Math.Clamp((int)(outA * 255f), 0, 255);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        baked.SetData(w, h, false, Image.Format.Rgba8, srcBytes);
+        var tex = CreateMipmappedHeroTexture(baked);
+        if (_equippedLocoSheetCache.Count >= 36)
+        {
+            int evictK = 0; bool found = false;
+            foreach (var k in _equippedLocoSheetCache.Keys) { evictK = k; found = true; break; }
+            if (found)
+            {
+                if (_equippedLocoSheetCache.TryGetValue(evictK, out var oldTex) && oldTex != null)
+                {
+                    _redBodyAuraCache.Remove(oldTex.GetInstanceId());
+                    oldTex.Dispose();
+                }
+                _equippedLocoSheetCache.Remove(evictK);
+            }
+        }
+        _equippedLocoSheetCache[cacheKey] = tex;
+        if (_mode != ScreenMode.Playing) GetHeroRedSilhouetteAuraSheet(tex);
         return tex;
     }
 
@@ -5465,7 +6370,7 @@ public partial class MainGame : Node2D
     {
         bool canInterp = _mode == ScreenMode.Playing && !_world.IsPaused && !_settingsMenuOpen && !_demoRecordMode && !_gearAuditMode && !_combatAuditMode
             && p.PlayerIndex >= 0 && p.PlayerIndex < _prevHeroPosValid.Length && _prevHeroPosValid[p.PlayerIndex];
-        float frac = canInterp ? Math.Clamp((float)Engine.GetPhysicsInterpolationFraction(), 0f, 1f) : 1f;
+        float frac = canInterp ? _renderInterpFrac : 1f;
         float px = canInterp ? Mathf.Lerp(_prevHeroPos[p.PlayerIndex].X, p.Pos.X, frac) : p.Pos.X;
         float py = canInterp ? Mathf.Lerp(_prevHeroPos[p.PlayerIndex].Y, p.Pos.Y, frac) : p.Pos.Y;
         float cx = px + p.Width * 0.5f;
@@ -5484,7 +6389,7 @@ public partial class MainGame : Node2D
                 DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(cx, footY + 3f), 58f, 30f, false, new Color(1f, 0.92f, 0.62f, canRevive ? (0.48f + prog * 0.32f) : 0.28f));
 
             // Ethereal translucent spirit silhouette of the hero
-            var ghostSheet = p.Class == PlayerClass.Mage ? _sheetMage : _sheetSwordsman;
+            var ghostSheet = GetHeroBaseSheet(p.Class);
             if (ghostSheet != null)
             {
                 Color ghostTint = canRevive ? new Color(1.0f, 0.96f, 0.78f, 0.52f) : new Color(0.72f, 0.78f, 0.88f, 0.38f);
@@ -5537,7 +6442,20 @@ public partial class MainGame : Node2D
             }
 
             float reqSec = SimulationWorld.PartnerReviveRequiredTicks / 60f;
-            bool rescuerOutside = partnerRescuing && !_world.Players.Any(a => a.PlayerIndex != p.PlayerIndex && a.State != HfState.Dead && (a.Hurtbox.Center - p.Hurtbox.Center).Length() <= 115f);
+            bool rescuerOutside = false;
+            if (partnerRescuing)
+            {
+                rescuerOutside = true;
+                for (int ai = 0; ai < _world.Players.Count; ai++)
+                {
+                    var a = _world.Players[ai];
+                    if (a.PlayerIndex != p.PlayerIndex && a.State != HfState.Dead && (a.Hurtbox.Center - p.Hurtbox.Center).Length() <= 115f)
+                    {
+                        rescuerOutside = false;
+                        break;
+                    }
+                }
+            }
             string lbl = partnerRescuing
                 ? (rescuerOutside
                     ? (p.PartnerReviveGraceTicks > 0
@@ -5559,10 +6477,19 @@ public partial class MainGame : Node2D
         int dir = p.Facing;
         float t = _simRenderSec * 12f;
         int atkAnim = _attackAnimTicks.GetValueOrDefault(p.PlayerIndex, 0);
+        int prevAtkAnim = _prevAttackAnimTicks.GetValueOrDefault(p.PlayerIndex, atkAnim);
+        float atkAnimF = (canInterp && atkAnim > 0 && prevAtkAnim >= atkAnim) ? Mathf.Lerp(prevAtkAnim, atkAnim, frac) : atkAnim;
         int atkMax = Math.Max(8, _attackAnimMaxTicks.GetValueOrDefault(p.PlayerIndex, 18));
-        bool running = MathF.Abs(p.Vel.X) > 0.3f && p.OnGround;
+        bool running = MathF.Abs(p.Vel.X) > 0.25f && p.OnGround;
+        float curWp = _walkPhase.GetValueOrDefault(p.PlayerIndex, 0f);
+        float prevWp = _prevWalkPhase.GetValueOrDefault(p.PlayerIndex, curWp);
+        float interpWp = canInterp ? Mathf.Lerp(prevWp, curWp, frac) : curWp;
+        float gaitCycle01 = interpWp - MathF.Floor(interpWp);
+        int locoFrame12 = -1;
 
-        // Multi-frame animation selector (0..4 standard + Frame 5 dedicated Legs-Together Poised Levitation Pose during 1.5s rising cast!)
+        // Multi-frame animation selector:
+        // - Ground Walk/Run uses dedicated 12-frame continuous locomotion sheet (0..5 = 6-frame Walk, 6..11 = 6-frame Sprint/Run)
+        //   with ZERO rigid-idle snap-back and ZERO Mage mid-air jump-pose pop!
         int frameIdx;
         if (p.IsPetFusionCasting)
         {
@@ -5579,26 +6506,71 @@ public partial class MainGame : Node2D
         }
         else if (running)
         {
-            int step = ((int)MathF.Floor(_walkPhase.GetValueOrDefault(p.PlayerIndex, 0f))) % 4;
-            frameIdx = step switch { 1 => 1, 3 => 2, _ => 0 };
+            int step6 = ((int)MathF.Floor(gaitCycle01 * 6f)) % 6;
+            if (step6 < 0) step6 += 6;
+            locoFrame12 = (p.IsSprinting ? 6 : 0) + step6;
+            frameIdx = p.IsSprinting ? 2 : 1;
         }
         else
         {
             frameIdx = 0;
         }
 
-        float bob = p.IsPetFusionCasting ? 0f : (running ? MathF.Abs(MathF.Sin(t)) * 3.5f : (atkAnim > 0 ? 0f : MathF.Sin(t * 0.35f) * 1.4f));
-        float stretchY = p.IsPetFusionCasting ? 1f : (!p.OnGround ? (p.Vel.Y < 0 ? 1.06f : 0.95f) : 1f);
+        // Gentle footfall-locked gait bob (0.65px walk / 1.05px sprint) instead of desynced 3.5px high-frequency bounce!
+        float bob = p.IsPetFusionCasting
+            ? 0f
+            : (running && atkAnim <= 0
+                ? MathF.Abs(MathF.Sin(gaitCycle01 * MathF.Tau)) * (p.IsSprinting ? 1.05f : 0.65f)
+                : (atkAnim > 0 ? 0f : MathF.Sin(t * 0.35f) * 1.1f));
+        float stretchY = p.IsPetFusionCasting ? 1f : (!p.OnGround ? (p.Vel.Y < 0 ? 1.05f : 0.96f) : 1f);
         float stretchX = 1f / stretchY;
-        float tilt = p.IsPetFusionCasting ? 0f : (atkAnim > 0 ? 0f : (running ? dir * 0.03f : 0f));
+        float tilt = p.IsPetFusionCasting ? 0f : (atkAnim > 0 ? 0f : _heroLeanRad.GetValueOrDefault(p.PlayerIndex, 0f));
 
-        // Clean flat ground shadow ellipse anchored to ground surface (scales softly with levitation altitude!)
+        bool isBerserk = false;
+        for (int si = 0; si < p.Statuses.Count; si++)
+            if (p.Statuses[si].Type == StatusType.Berserk && p.Statuses[si].RemainingTicks > 0) { isBerserk = true; break; }
+        if (isBerserk)
+            invulnTint = new Color(invulnTint.R * 1.08f, invulnTint.G * 0.92f, invulnTint.B * 0.92f, invulnTint.A);
+
+        int whirlT = _world.GetWhirlTicks(p.PlayerIndex);
+        int dashT = _world.GetDashTicks(p.PlayerIndex);
+        int esPhase = _world.GetEarthShatterPhase(p.PlayerIndex);
+        int mageHoldT = _world.GetMageCastHoldTicks(p.PlayerIndex);
+        int runAtkT = _world.GetRunAttackTicks(p.PlayerIndex);
+
+        // Continuous 3-phase attack anticipation -> strike thrust -> zero-snap recovery (eliminates 21px jump at ap=0.32!)
+        float smoothLunge = 0f;
+        float smoothTilt = tilt;
+        if (!p.IsPetFusionCasting && atkAnimF > 0f && whirlT <= 0 && dashT <= 0 && esPhase <= 0)
+        {
+            float ap = Math.Clamp(1f - (atkAnimF / (float)atkMax), 0f, 1f);
+            if (ap < 0.24f)
+            {
+                float u = EaseOutCubic(ap / 0.24f);
+                smoothLunge = -dir * 6.5f * u;
+                smoothTilt = Mathf.Lerp(tilt, -dir * 0.09f, u);
+            }
+            else if (ap < 0.42f)
+            {
+                float u = SmoothStep01((ap - 0.24f) / 0.18f);
+                smoothLunge = Mathf.Lerp(-dir * 6.5f, dir * 13.5f, u);
+                smoothTilt = Mathf.Lerp(-dir * 0.09f, dir * 0.12f, u);
+            }
+            else
+            {
+                float u = EaseOutCubic((ap - 0.42f) / 0.58f);
+                smoothLunge = dir * 13.5f * (1f - u);
+                smoothTilt = Mathf.Lerp(dir * 0.12f, tilt, u);
+            }
+        }
+
+        // Clean flat ground shadow ellipse anchored to ground surface & tracking melee lunge smoothly!
         float shadowSurfY = p.IsPetFusionCasting
             ? _world.GetSurfaceYBelow(cx, p.FusionCastBaseY + p.Height + 2f)
             : (p.OnGround ? footY : _world.GetSurfaceYBelow(cx, footY + 2f));
         float heroAlt = MathF.Max(0f, shadowSurfY - footY);
         float heroShScale = Math.Clamp(1f - heroAlt / 180f, 0.52f, 1f);
-        DrawPerspectiveEllipseFilled(new Vector2(cx, shadowSurfY + 2f), 15f * heroShScale, 3.8f * heroShScale, new Color(0f, 0f, 0f, 0.22f * heroShScale));
+        DrawPerspectiveEllipseFilled(new Vector2(cx + smoothLunge * 0.45f, shadowSurfY + 2f), 15f * heroShScale, 3.8f * heroShScale, new Color(0f, 0f, 0f, 0.22f * heroShScale));
 
         // Water Fairy Form 3/4 (莲华甘露) & Subtle 30s Potion Buff Underlays drawn UNDER hero boots!
         float petBuffSec = _simRenderSec;
@@ -5607,34 +6579,7 @@ public partial class MainGame : Node2D
             float mFade = Math.Clamp(p.PetMistTicks / 24f, 0.25f, 1f);
             float lotusPulse = 0.97f + 0.04f * MathF.Sin(petBuffSec * 3.0f);
             if (_vfxPetWaterLotus != null)
-                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(cx, footY + 4f), 64f * lotusPulse, 33f * lotusPulse, false, new Color(1f, 1f, 1f, 0.72f * mFade));
-        }
-        bool isBerserk = p.Statuses.Any(s => s.Type == StatusType.Berserk);
-        if (isBerserk)
-            invulnTint = new Color(invulnTint.R * 1.08f, invulnTint.G * 0.92f, invulnTint.B * 0.92f, invulnTint.A);
-
-        int whirlT = _world.GetWhirlTicks(p.PlayerIndex);
-        int dashT = _world.GetDashTicks(p.PlayerIndex);
-        int esPhase = _world.GetEarthShatterPhase(p.PlayerIndex);
-
-        // Smooth attack anticipation & follow-through easing
-        float smoothLunge = 0f;
-        float smoothTilt = tilt;
-        if (!p.IsPetFusionCasting && atkAnim > 0 && whirlT <= 0 && dashT <= 0 && esPhase <= 0)
-        {
-            float ap = Math.Clamp(1f - (atkAnim / (float)atkMax), 0f, 1f);
-            if (ap < 0.32f)
-            {
-                float e = EaseOutCubic(ap / 0.32f);
-                smoothLunge = -dir * 7f * e;
-                smoothTilt = -dir * 0.10f * e;
-            }
-            else
-            {
-                float e = EaseOutCubic((ap - 0.32f) / 0.68f);
-                smoothLunge = dir * 14f * (1f - e * 0.45f);
-                smoothTilt = dir * 0.12f * (1f - e * 0.6f);
-            }
+                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(cx + smoothLunge * 0.45f, footY + 4f), 64f * lotusPulse, 33f * lotusPulse, false, new Color(1f, 1f, 1f, 0.72f * mFade));
         }
 
         // Expressive Hit-Recoil Posture: backward lean, impact squash & stagger jitter (preserves active weapon swing pose if attacking!)
@@ -5646,16 +6591,15 @@ public partial class MainGame : Node2D
             smoothLunge += MathF.Sin(p.HurtRecoilTicks * 2.2f) * 3.2f * hr + p.HurtDir * 5.0f * hr;
             stretchX *= (1f + 0.14f * hr);
             stretchY *= (1f - 0.12f * hr);
+            locoFrame12 = -1;
             if (atkAnim <= 0 && whirlT <= 0 && dashT <= 0 && esPhase <= 0)
                 frameIdx = 2; // airborne/recoil limb frame only when not mid-swing
         }
 
-        // Classic understated Earth Shatter downward motion streak (no circular ring)
         if (esPhase > 0)
         {
+            locoFrame12 = -1;
             frameIdx = esPhase == 1 ? 3 : 4;
-            if (esPhase == 2 && _vfxThrust != null)
-                DrawVfxCentered(_vfxThrust, new Vector2(cx + dir * 8f, footY - 36f), 66f, 28f, false, new Color(1f, 0.84f, 0.32f, 0.72f), MathF.PI * 0.5f);
         }
 
         float windFootX = cx + smoothLunge * 0.65f;
@@ -5675,21 +6619,38 @@ public partial class MainGame : Node2D
                 float c = MathF.Cos(whirlPhase);
                 flipSprite = c < 0f;
                 spinScaleX = Math.Clamp(MathF.Abs(c), 0.38f, 1.0f);
+                locoFrame12 = -1;
                 frameIdx = 4;
             }
             else if (dashT > 0)
             {
+                locoFrame12 = -1;
                 frameIdx = 4;
                 smoothTilt = dir * 0.14f;
             }
+            else if (mageHoldT > 0)
+            {
+                locoFrame12 = -1;
+                frameIdx = !p.OnGround ? 5 : 4;
+                smoothLunge = 0f;
+                smoothTilt = 0f;
+                if (!p.OnGround)
+                    bob = MathF.Sin(petBuffSec * 9.0f) * 1.8f;
+            }
+            else if (runAtkT > 0)
+            {
+                locoFrame12 = -1;
+                frameIdx = runAtkT > 10 ? 3 : 4;
+                smoothTilt = dir * 0.12f;
+            }
         }
-        var sheet = ResolveHeroRenderSheet(p, frameIdx, out int renderFrameIdx, out int sheetTotalFrames);
+        var sheet = ResolveHeroRenderSheet(p, frameIdx, out int renderFrameIdx, out int sheetTotalFrames, locoFrame12);
         Color heroMod = GetFusionHeroModulate(p, invulnTint);
 
         if (sheet != null)
         {
             // Smooth Q-version hero size (eliminates jarring +8px 1-frame size pop on frameIdx 4!)
-            float atkEaseScale = (!p.IsPetFusionCasting && atkAnim > 0 && whirlT <= 0 && dashT <= 0) ? (1f + 0.035f * MathF.Sin(Math.Clamp(1f - atkAnim / (float)atkMax, 0f, 1f) * MathF.PI)) : 1f;
+            float atkEaseScale = (!p.IsPetFusionCasting && atkAnimF > 0f && whirlT <= 0 && dashT <= 0) ? (1f + 0.035f * MathF.Sin(Math.Clamp(1f - atkAnimF / (float)atkMax, 0f, 1f) * MathF.PI)) : 1f;
             float baseSize = 63f * atkEaseScale;
             float drawW = baseSize * stretchX * spinScaleX;
             float drawH = baseSize * stretchY;
@@ -5703,7 +6664,7 @@ public partial class MainGame : Node2D
             if (p.IsFusionArmorVisible)
             {
                 DrawSetTransformMatrix(heroLocalXf);
-                DrawFusionBackAttachmentLocal(p, frameIdx, drawW, drawH, heroMod);
+                DrawFusionBackAttachmentLocal(p, renderFrameIdx, drawW, drawH, heroMod);
                 DrawSetTransformMatrix(_activeWorldXf);
             }
 
@@ -5715,6 +6676,24 @@ public partial class MainGame : Node2D
                 DrawSetTransformMatrix(_activeWorldXf);
             }
 
+            // 0c) Run-Attack Speed Afterimages (疾风/合体残影): 2 ghosts for Base, 3 dramatic elemental ghosts when Frost-Dragon/Flame-Tiger fused!
+            if (runAtkT > 0)
+            {
+                bool fusedRun = p.IsPetFused && (p.FusionPetLineId == "frost_dragon" || p.FusionPetLineId == "flame_tiger");
+                float rp = Math.Clamp(runAtkT / (fusedRun ? 16f : 14f), 0f, 1f);
+                Color ghostTint = fusedRun
+                    ? (p.FusionPetLineId == "frost_dragon" ? new Color(0.54f, 0.94f, 1f, 1f) : new Color(1f, 0.52f, 0.16f, 1f))
+                    : (p.Class == PlayerClass.Mage ? new Color(0.52f, 0.88f, 1f, 1f)
+                        : (p.Class == PlayerClass.Archer ? new Color(0.46f, 0.96f, 0.68f, 1f) : new Color(1f, 0.86f, 0.48f, 1f)));
+                int ghostCnt = fusedRun ? 3 : 2;
+                for (int gi = ghostCnt; gi >= 1; gi--)
+                {
+                    Vector2 gFoot = heroFoot + new Vector2(-dir * (gi * (fusedRun ? 14.5f : 13.5f) * rp), 0f);
+                    float ga = (fusedRun ? (0.50f - (gi - 1) * 0.13f) : (gi == 1 ? 0.38f : 0.20f)) * rp;
+                    DrawSpriteFrameAnchoredBottom(sheet, renderFrameIdx, sheetTotalFrames, gFoot, drawW, drawH, flipSprite, new Color(ghostTint.R, ghostTint.G, ghostTint.B, ga), smoothTilt + dir * 0.12f * rp);
+                }
+            }
+
             // 1) Hero sprite frame (Base 5-frame, Base Legs-Together Levitate 1-frame, or Royal Fusion 6-frame sheet!)
             DrawSpriteFrameAnchoredBottom(sheet, renderFrameIdx, sheetTotalFrames, heroFoot, drawW, drawH, flipSprite, heroMod, smoothTilt);
 
@@ -5723,12 +6702,12 @@ public partial class MainGame : Node2D
             DrawHeroPotionRedBodyAuraLocal(p, sheet, renderFrameIdx, drawW, drawH, petBuffSec, isOverlayPass: true);
             if (!p.IsFusionArmorVisible)
                 DrawHeroGearAccentsLocal(p, frameIdx, drawW, drawH, t, heroMod);
-            DrawHeroPotionRedEyesLocal(p, frameIdx, drawW, drawH, petBuffSec);
+            DrawHeroPotionRedEyesLocal(p, frameIdx, drawW, drawH, petBuffSec, renderFrameIdx, sheetTotalFrames);
             DrawSetTransformMatrix(_activeWorldXf);
 
             // 4) Real-time equipped weapon & off-hand visual overlay (continuous smooth cosine sweep during 旋风斩 without sign-flip snap!)
             float weaponTilt = whirlT > 0 ? (-0.42f * MathF.Cos(whirlPhase)) : smoothTilt;
-            DrawEquippedWeaponOverlay(p, heroFoot, frameIdx, flipSprite, weaponTilt, t);
+            DrawEquippedWeaponOverlay(p, heroFoot, frameIdx, flipSprite, weaponTilt, t, locoFrame12 >= 0, gaitCycle01);
 
             // 5) V7 100% Hand-Painted Ascension Transformation FRONT Layer + Active Fusion Ambient / Clean Revert Shimmer!
             DrawFusionCastFrontVfx(p, cx, footY, shadowSurfY, drawH);
@@ -5756,43 +6735,117 @@ public partial class MainGame : Node2D
             }
         }
 
-        // Authentic 2011 Flash Whirlwind (旋风斩): proportioned tornado & airy gusts that never obscure nearby enemy hurt poses!
+        if (esPhase > 0)
+            DrawSwordsmanUltimateHeroOverlay(p, cx, footY, dir, esPhase);
+
+        // Authentic 2011 Flash Whirlwind (旋风斩): bespoke hand-painted Frost-Dragon Blizzard Vortex & Flame-Tiger Crimson Firestorm when fused!
         if (whirlT > 0)
         {
+            bool drgF = p.IsPetFused && p.FusionPetLineId == "frost_dragon";
+            bool tigF = p.IsPetFused && p.FusionPetLineId == "flame_tiger";
             float whirlMax = 42f + Math.Clamp(p.SkillLevels[1], 1, 5) * 6f;
             float wp = Math.Clamp(1f - (whirlT / whirlMax), 0f, 1f);
             float fade = wp < 0.10f ? EaseOutCubic(wp / 0.10f) : (wp > 0.84f ? (1f - wp) / 0.16f : 1f);
             bool flipTornado = ((whirlT / 3) % 2) == 1;
-            float swell = 0.94f + 0.08f * MathF.Sin(whirlT * 0.85f);
-            if (_vfxWhirlwind != null)
-                DrawSpriteAnchoredBottom(_vfxWhirlwind, new Vector2(cx, footY + 4f), 156f * swell, 88f * swell, flipTornado, new Color(0.92f, 0.98f, 1f, 0.56f * fade));
-            var windTex = flipTornado ? (_vfxPotWindPuff2 ?? _vfxPotWindPuff1) : (_vfxPotWindPuff1 ?? _vfxPotWindPuff2);
-            if (windTex != null)
-                DrawSpriteAnchoredBottom(windTex, new Vector2(cx, footY + 4f), 148f * swell, 34f, !flipTornado, new Color(0.84f, 0.96f, 1f, 0.52f * fade));
+            float swell = 0.95f + 0.08f * MathF.Sin(whirlT * 0.85f);
+
+            if (drgF && _vfxSwDragonWhirlwind != null)
+            {
+                if (_texSoftRadialGlow != null)
+                    DrawVfxCentered(_texSoftRadialGlow, new Vector2(cx, footY - 34f), 208f * swell, 92f * swell, false, new Color(0.24f, 0.86f, 1f, 0.30f * fade));
+                if (_vfxFusionRingIce != null)
+                    DrawVfxCentered(_vfxFusionRingIce, new Vector2(cx, footY - 2f), 178f * swell, 38f * swell, flipTornado, new Color(0.86f, 0.98f, 1.08f, 0.78f * fade));
+                DrawSpriteAnchoredBottom(_vfxSwDragonWhirlwind, new Vector2(cx, footY + 6f), 192f * swell, 94f * swell, flipTornado, new Color(1.06f, 1.04f, 1f, 0.86f * fade));
+            }
+            else if (tigF && _vfxSwTigerWhirlwind != null)
+            {
+                if (_texSoftRadialGlow != null)
+                    DrawVfxCentered(_texSoftRadialGlow, new Vector2(cx, footY - 34f), 212f * swell, 94f * swell, false, new Color(1f, 0.28f, 0.10f, 0.32f * fade));
+                if (_vfxFusionRingFire != null)
+                    DrawVfxCentered(_vfxFusionRingFire, new Vector2(cx, footY - 2f), 182f * swell, 40f * swell, flipTornado, new Color(1.16f, 0.68f, 0.44f, 0.80f * fade));
+                DrawSpriteAnchoredBottom(_vfxSwTigerWhirlwind, new Vector2(cx, footY + 6f), 194f * swell, 102f * swell, flipTornado, new Color(1.08f, 1.04f, 1f, 0.88f * fade));
+            }
+            else
+            {
+                if (_vfxWhirlwind != null)
+                    DrawSpriteAnchoredBottom(_vfxWhirlwind, new Vector2(cx, footY + 4f), 156f * swell, 88f * swell, flipTornado, new Color(0.92f, 0.98f, 1f, 0.56f * fade));
+                var windTex = flipTornado ? (_vfxPotWindPuff2 ?? _vfxPotWindPuff1) : (_vfxPotWindPuff1 ?? _vfxPotWindPuff2);
+                if (windTex != null)
+                    DrawSpriteAnchoredBottom(windTex, new Vector2(cx, footY + 4f), 148f * swell, 34f, !flipTornado, new Color(0.84f, 0.96f, 1f, 0.52f * fade));
+            }
         }
 
-        // Authentic 2011 Flash Piercing Thrust (突刺): extended horizontal reach while keeping vertical height slim (38px)!
+        // Authentic 2011 Flash Piercing Thrust (突刺): bespoke Roaring Ice-Dragon Glacier Lance & Flame-Tiger Blazing Lance when fused!
         if (dashT > 0)
         {
+            bool drgF = p.IsPetFused && p.FusionPetLineId == "frost_dragon";
+            bool tigF = p.IsPetFused && p.FusionPetLineId == "flame_tiger";
             float dashMax = 12f + Math.Clamp(p.SkillLevels[2], 1, 5) * 4f;
             float dp = Math.Clamp(1f - (dashT / dashMax), 0f, 1f);
             float ext = EaseOutCubic(Math.Min(1f, dp * 2.4f));
-            float fade = dp > 0.74f ? (1f - dp) / 0.26f : 1f;
-            float drawW = 114f + ext * 42f;
-            float drawH = 38f * (0.90f + ext * 0.12f);
-            Vector2 lanceCenter = new(cx + dir * (drawW * 0.44f + 10f), footY - 26f);
-            if (_vfxThrust != null)
+            float fade = dp > 0.76f ? (1f - dp) / 0.24f : 1f;
+
+            if (drgF && _vfxSwDragonThrust != null)
+            {
+                float drawW = 158f + ext * 38f;
+                float drawH = drawW * (139f / 400f);
+                Vector2 lanceCenter = new(cx + dir * (drawW * 0.34f + 12f), footY - 26f);
+                if (_texSoftRadialGlow != null)
+                    DrawVfxCentered(_texSoftRadialGlow, lanceCenter, drawW * 1.05f, drawH * 1.45f, false, new Color(0.24f, 0.86f, 1f, 0.36f * fade));
+                DrawVfxCentered(_vfxSwDragonThrust, lanceCenter, drawW, drawH, dir < 0, new Color(1.10f, 1.06f, 1f, fade * 0.96f));
+            }
+            else if (tigF && _vfxSwTigerThrust != null)
+            {
+                float drawW = 160f + ext * 40f;
+                float drawH = drawW * (133f / 400f);
+                Vector2 lanceCenter = new(cx + dir * (drawW * 0.34f + 12f), footY - 26f);
+                if (_texSoftRadialGlow != null)
+                    DrawVfxCentered(_texSoftRadialGlow, lanceCenter, drawW * 1.05f, drawH * 1.45f, false, new Color(1f, 0.28f, 0.10f, 0.38f * fade));
+                DrawVfxCentered(_vfxSwTigerThrust, lanceCenter, drawW, drawH, dir < 0, new Color(1.10f, 1.04f, 1f, fade * 0.96f));
+            }
+            else if (_vfxThrust != null)
+            {
+                float drawW = 114f + ext * 42f;
+                float drawH = 38f * (0.90f + ext * 0.12f);
+                Vector2 lanceCenter = new(cx + dir * (drawW * 0.44f + 10f), footY - 26f);
                 DrawVfxCentered(_vfxThrust, lanceCenter, drawW, drawH, dir < 0, new Color(1f, 1f, 1f, fade * 0.82f));
+            }
         }
 
-        // Hand-painted translucent hollow-center Mana Shield bubble with final-0.75s warning blink (zero DrawArc lines)
-        if (p.ManaShieldPool > 0f && _vfxPetWaterShield != null)
+        // Restrained ground-anchored Mana Shield indicator under boots + rising motes (STRICTLY NO circular ring around hero torso!)
+        if (p.ManaShieldPool > 0f)
         {
             int msLeft = _world.GetManaShieldTicks(p.PlayerIndex);
             float msBlink = (msLeft > 0 && msLeft < 45) ? (0.48f + 0.45f * MathF.Sin(petBuffSec * 14f)) : 1f;
-            Vector2 sc = new(cx, footY - 30f);
-            float pulse = (0.38f + 0.08f * MathF.Sin(t * 1.6f)) * msBlink;
-            DrawVfxCentered(_vfxPetWaterShield, sc, 62f, 61f, true, new Color(0.74f, 0.68f, 1.0f, pulse));
+            float msBreath = 0.96f + 0.04f * MathF.Sin(petBuffSec * 2.8f);
+            bool msDrg = p.IsPetFused && p.FusionPetLineId == "frost_dragon";
+            bool msTig = p.IsPetFused && p.FusionPetLineId == "flame_tiger";
+            Color baseCol = msDrg
+                ? new Color(0.42f, 0.88f, 1.0f, 0.24f * msBlink)
+                : (msTig ? new Color(1.0f, 0.38f, 0.16f, 0.24f * msBlink) : new Color(0.74f, 0.58f, 1.0f, 0.24f * msBlink));
+            Color lotusCol = msDrg
+                ? new Color(0.76f, 0.96f, 1.0f, 0.34f * msBlink)
+                : (msTig ? new Color(1.0f, 0.48f, 0.24f, 0.34f * msBlink) : new Color(0.82f, 0.72f, 1.0f, 0.34f * msBlink));
+            Color moteCol = msDrg
+                ? new Color(0.54f, 0.92f, 1.0f, 1f)
+                : (msTig ? new Color(1.0f, 0.56f, 0.22f, 1f) : new Color(0.82f, 0.68f, 1.0f, 1f));
+
+            DrawPerspectiveEllipseFilled(new Vector2(cx, footY + 2f), 22f * msBreath, 4.8f, baseCol);
+            if (_vfxPetWaterLotus != null)
+                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(cx, footY + 4f), 46f * msBreath, 15f, msTig, lotusCol);
+            if (_texSoftRadialGlow != null)
+            {
+                for (int mi = 0; mi < 3; mi++)
+                {
+                    float phase = (petBuffSec * 0.82f + mi * 0.333f) % 1f;
+                    float side = mi == 0 ? -1f : (mi == 1 ? 1f : 0.4f * MathF.Sin(petBuffSec * 2.0f));
+                    float mx = cx + side * 17f + MathF.Sin(petBuffSec * 2.6f + mi * 2.1f) * 3.0f;
+                    float my = footY - 6f - phase * 38f;
+                    float ma = MathF.Sin(phase * MathF.PI) * 0.50f * msBlink;
+                    DrawVfxCentered(_texSoftRadialGlow, new Vector2(mx, my), 8.5f, 8.5f, false, new Color(moteCol.R, moteCol.G, moteCol.B, ma * 0.74f));
+                    DrawFlashStar4(new Vector2(mx, my), 3.4f, 1.0f, new Color(moteCol.R, moteCol.G, moteCol.B, ma * 0.88f), new Color(1f, 1f, 1f, ma), petBuffSec * 1.8f + mi);
+                }
+            }
         }
 
         // Subtle perimeter wisps for 30s Potion Buffs (hollow center, keeps hero face & gear 100% clear!)
@@ -5872,7 +6925,7 @@ public partial class MainGame : Node2D
         }
 
         // Compact, delicate overhead Level + Name tag (font 9, 12px slim sheer pill seated neatly above chibi head)
-        float nameLift = (p.PetShieldTicks > 0 || p.ManaShieldPool > 0f) ? 4f : 0f;
+        float nameLift = p.PetShieldTicks > 0 ? 4f : 0f;
         string label = $"Lv.{p.Level} {p.Name}";
         float nameW = _font != null ? Math.Clamp(_font.GetStringSize(label, HorizontalAlignment.Left, -1, 9).X + 7f, 36f, 114f) : 72f;
         Rect2 namePill = new(cx - nameW * 0.5f, footY - 73f - bob - nameLift, nameW, 12f);
@@ -6021,7 +7074,7 @@ public partial class MainGame : Node2D
             else if (st == StatusType.Stun && !e.IsBoss) hasStun = true;
         }
         bool bossInWindup = e.IsBoss && !frozen && e.ArmorBreakTicks <= 0 && (e.BossSlamWarnTicks > 0 || e.BossCastWindupTicks > 0 || e.BossBlinkWarnTicks > 0 || e.MobAttackWindupTicks > 0);
-        bool bossInRelease = e.IsBoss && !frozen && e.ArmorBreakTicks <= 0 && !bossInWindup && (e.BossPostCastHoldTicks > 0 || e.BossChannelTicks > 0);
+        bool bossInRelease = e.IsBoss && !frozen && e.ArmorBreakTicks <= 0 && !bossInWindup && (e.BossPostCastHoldTicks > 0 || e.BossChannelTicks > 0 || e.BossLungeStrikeTicks > 0);
         bool mobInWindup = !e.IsBoss && !frozen && (e.MobAttackWindupTicks > 0 || e.MobRangedWindupTicks > 0);
         bool mobInFollowThrough = !e.IsBoss && !frozen && !mobInWindup && e.MobPostAttackHoldTicks > 0;
         bool disableHop = e.IsBoss || frozen || hasStun || mobInWindup || mobInFollowThrough || e.HitstunTicks > 0 || MathF.Abs(e.Vel.Y) > 0.01f;
@@ -6154,7 +7207,7 @@ public partial class MainGame : Node2D
             : (hasSlow ? new Color(0.76f, 0.90f, 1.12f, 1f)
             : (hasStun ? new Color(1.12f, 1.06f, 0.74f, 1f) : Colors.White)));
         bool showEnemyHurtPose = !frozen && (e.IsBoss
-            ? ((e.HurtRecoilTicks > 0 || e.HitstunTicks > 0) && (!bossInWindup && !bossInRelease || e.ArmorBreakTicks > 0))
+            ? ((e.ArmorBreakTicks > 0 || !e.SuperArmor) && (e.HurtRecoilTicks > 0 || e.HitstunTicks > 0))
             : (e.HurtRecoilTicks > 0 || e.HitstunTicks > 0));
         float flash01 = Math.Clamp(e.HitFlashTicks / 10f, 0f, 1f);
         float recoilMax = e.IsBoss ? (e.ArmorBreakTicks > 0 ? 22f : 14f) : 18f;
@@ -6257,34 +7310,31 @@ public partial class MainGame : Node2D
         }
         float drawW = drawSize * squashW;
         float drawH = drawSize * squashH;
-        if (e.IsBoss && e.BossCastWindupTicks > 0 && _texSoftRadialGlow != null)
+        if (e.IsBoss && sheet != null)
         {
-            float cw = 1f - Math.Clamp(e.BossCastWindupTicks / MathF.Max(1f, e.BossCastWindupMaxTicks), 0f, 1f);
-            Color cGlow = e.BossKind switch
+            DrawFluidBossSpriteAndActing(
+                e, sheet, totalFrames, hurtFrameIdx,
+                showEnemyHurtPose, bossInWindup, bossInRelease,
+                cx, footY, groundShadowY, drawSize,
+                hurtShakeX, recoilShiftX, recoil01, enemyTiltRad,
+                blinkFadeAlpha, mod,
+                out drawW, out drawH);
+        }
+        else
+        {
+            if (!e.IsBoss && e.MobRangedWindupTicks > 0 && _texSoftRadialGlow != null)
             {
-                BossKind.MushroomKing => new Color(1f, 0.34f, 0.58f, 0.24f + cw * 0.30f),
-                BossKind.StrongRabbit => new Color(1f, 0.64f, 0.20f, 0.24f + cw * 0.30f),
-                BossKind.BaDaLu => new Color(1f, 0.92f, 0.42f, 0.24f + cw * 0.30f),
-                BossKind.RedEyeSnake => new Color(0.32f, 0.96f, 0.42f, 0.24f + cw * 0.30f),
-                BossKind.DarkAssassin or BossKind.TreantKing => new Color(0.82f, 0.36f, 1f, 0.24f + cw * 0.30f),
-                BossKind.ElementalLord => new Color(0.45f, 0.86f, 1f, 0.26f + cw * 0.32f),
-                _ => new Color(1f, 0.56f, 0.22f, 0.24f + cw * 0.30f)
-            };
-            Vector2 chargePos = new(cx + e.Facing * 18f, footY - (e.BossKind is BossKind.StoneGolem or BossKind.TreantKing ? 86f : 58f));
-            DrawVfxCentered(_texSoftRadialGlow, chargePos, 36f + cw * 26f, 36f + cw * 26f, false, cGlow);
-        }
-        else if (!e.IsBoss && e.MobRangedWindupTicks > 0 && _texSoftRadialGlow != null)
-        {
-            float mw = 1f - Math.Clamp(e.MobRangedWindupTicks / MathF.Max(1f, e.MobRangedWindupMaxTicks), 0f, 1f);
-            bool isElem = e.VisualKind == MobVisualKind.Elemental;
-            Color mCol = isElem ? new Color(1f, 0.52f, 0.28f, 0.22f + mw * 0.34f) : new Color(1f, 0.34f, 0.62f, 0.22f + mw * 0.34f);
-            Vector2 mPos = new(cx + e.Facing * (isElem ? 18f : 15f), footY - (isElem ? 31f : 26f));
-            DrawVfxCentered(_texSoftRadialGlow, mPos, 20f + mw * 16f, 20f + mw * 16f, false, mCol);
-        }
-        if (sheet != null)
-        {
-            int renderFrame = showEnemyHurtPose ? hurtFrameIdx : frameIdx;
-            DrawSpriteFrameAnchoredBottom(sheet, renderFrame, totalFrames, new Vector2(cx + hurtShakeX + recoilShiftX + windupTremorX + attackPoseLungeX, footY - hop + 2f), drawW, drawH, e.Facing > 0, mod, enemyTiltRad);
+                float mw = 1f - Math.Clamp(e.MobRangedWindupTicks / MathF.Max(1f, e.MobRangedWindupMaxTicks), 0f, 1f);
+                bool isElem = e.VisualKind == MobVisualKind.Elemental;
+                Color mCol = isElem ? new Color(1f, 0.52f, 0.28f, 0.22f + mw * 0.34f) : new Color(1f, 0.34f, 0.62f, 0.22f + mw * 0.34f);
+                Vector2 mPos = new(cx + e.Facing * (isElem ? 18f : 15f), footY - (isElem ? 31f : 26f));
+                DrawVfxCentered(_texSoftRadialGlow, mPos, 20f + mw * 16f, 20f + mw * 16f, false, mCol);
+            }
+            if (sheet != null)
+            {
+                int renderFrame = showEnemyHurtPose ? hurtFrameIdx : frameIdx;
+                DrawSpriteFrameAnchoredBottom(sheet, renderFrame, totalFrames, new Vector2(cx + hurtShakeX + recoilShiftX + windupTremorX + attackPoseLungeX, footY - hop + 2f), drawW, drawH, e.Facing > 0, mod, enemyTiltRad);
+            }
         }
         // 野怪与 BOSS 受击飞汗/冲击星与破防眩晕星环反馈
         if (!frozen && e.HurtRecoilTicks > 0 && _vfxPetHurtEmoteSheet != null)
@@ -6389,8 +7439,8 @@ public partial class MainGame : Node2D
         {
             float bob = MathF.Sin(tSec * 5.2f) * 3.5f;
             Vector2 cPos = pos + new Vector2(0f, bob);
-            float maxRev = 240f;
-            bool infiniteOn = _world.InfinitePetRevive && sp.DownedTicks <= 240;
+            float maxRev = 540f;
+            bool infiniteOn = _world.InfinitePetRevive && sp.DownedTicks <= 540;
             float prog = infiniteOn ? (1f - Math.Clamp(sp.DownedTicks / maxRev, 0f, 1f)) : 0f;
 
             if (_texSoftRadialGlow != null)
@@ -6430,10 +7480,18 @@ public partial class MainGame : Node2D
         float actionOffsetY = 0f;
         float petTiltRad = 0f;
         int animSheetFrame = -1;
-        int animTotalFrames = sp.LineId == "flame_tiger" ? 9 : 7;
         int formIdx0 = Math.Clamp(evoForm - 1, 0, 3);
-        Texture2D? animSheetTex = sp.LineId == "frost_dragon" ? _texSpiritDragonSheets[formIdx0]
-            : (sp.LineId == "flame_tiger" ? _texSpiritTigerSheets[formIdx0] : null);
+        Texture2D? animSheetTex = sp.LineId switch
+        {
+            "frost_dragon" => _texSpiritDragonSheets[formIdx0],
+            "flame_tiger"  => _texSpiritTigerSheets[formIdx0],
+            "stone_golem"  => _texSpiritStoneSheets[formIdx0],
+            "water_fairy"  => _texSpiritWaterSheets[formIdx0],
+            _              => (sp.IsHealer ? _texSpiritWaterSheets[formIdx0] : _texSpiritMoonSheets[formIdx0])
+        };
+        int animTotalFrames = animSheetTex != null
+            ? Math.Max(2, animSheetTex.GetWidth() / Math.Max(1, animSheetTex.GetHeight()))
+            : (sp.LineId == "flame_tiger" ? 20 : 16);
         if (sp.HurtRecoilTicks > 0 && animSheetTex == null)
         {
             tex = sp.LineId == "stone_golem" ? (_texSpiritStoneHurtForms[formIdx0] ?? tex)
@@ -6441,84 +7499,144 @@ public partial class MainGame : Node2D
                 : (_texSpiritMoonHurtForms[formIdx0] ?? tex));
         }
 
-        // Locomotion motion:
-        // - Ice Dragon (canFly == true): steady zero-jitter torso glide with calm 4-step wingbeat (0:Up -> 1:Mid -> 2:Down -> 1:Mid, 3:Open-Jaw Breath!)
-        // - Flame Tiger (8-frame sheet):
-        //     0 = Calm Pause/Sit ("停一停")
-        //     1 -> 2 -> 3 -> 4 = Grounded 4-Step Scissor Walk ("走一走": Wide Stride -> High Curled Paw -> Belly Cross-Under -> Forward Step)
-        //     5 -> 1 -> 6 -> 3 = Full Predator Bounding Gallop ("遇敌狂奔": Coiled Belly Tuck -> Landing Reach -> Full Extended Leap -> Cross Pushoff)
-        //     7 = Mid-Air Open-Jaw Claw Pounce ("近身飞扑攻击")
+        // Individualized organic eye-blink & living idle phase (desynchronized across 1P & 2P pets!)
+        int petPhaseHash = Math.Abs((sp.Id?.GetHashCode() ?? 0) ^ (evoForm * 131));
+        int blinkPeriodTicks = 174 + (petPhaseHash % 54); // ~2.9s .. 3.8s natural blink cadence
+        int blinkPhaseTick = ((int)(tSec * 60f) + (petPhaseHash % 167)) % blinkPeriodTicks;
+        bool isPetBlinking = blinkPhaseTick < 9; // ~0.15s crisp blink
+
+        static float ResolveActionDurationTicks(int ak) => ak switch
+        {
+            10 or 20 or 30 or 40 or 50 => 18f,
+            11 or 21 or 31 => 20f,
+            12 or 22 or 2 or 23 => 22f,
+            13 or 1 or 51 => 24f,
+            24 or 32 or 3 or 33 or 52 => 26f,
+            14 => 28f,
+            34 or 41 or 42 => 32f,
+            43 or 53 => 34f,
+            54 => 42f,
+            44 => 44f,
+            _ => 20f
+        };
+        float actProg = sp.ActionAnimTicks > 0
+            ? Math.Clamp(1f - sp.ActionAnimTicks / ResolveActionDurationTicks(sp.ActionAnimKind), 0f, 1f)
+            : 0f;
+
+        // High-Frame-Count (16f / 20f) Unified Animation State Machine:
+        // - 16f Sheets (Frost Dragon, Stone Golem, Purple Moon, Water Fairy):
+        //     0..3 = 4-Frame Living Idle (0..2 breathe/shimmer, 3 natural eye-blink)
+        //     4..11 = 8-Frame Fluid Wingbeat / Alternating March / Tail-Glide / Fairy-Flutter
+        //     12..14 = 3-Phase Multi-Frame Attack (12 Windup -> 13 Peak Strike/Roar/Cast -> 14 Follow-Through)
+        //     15 = Expressive '> <' Hurt Recoil
+        // - 20f Sheet (Flame Tiger):
+        //     0..3 = 4-Frame Living Flame & Blink Idle, 4..11 = 8-Frame Silky Walk, 12..15 = 4-Frame Predator Gallop,
+        //     16 = Low Crouch-Roar Windup, 17 = Airborne Claw Pounce, 18 = Ground-Planted Fierce Roar / Slash Landing, 19 = Hurt
         if (canFly)
         {
             if (sp.ActionAnimTicks > 0 && sp.ActionAnimKind is 40 or 41 or 42 or 43 or 44)
             {
-                // 前中段保持双翼后张、龙口大张喷吐技能 (Frame 5)；最后 8 ticks 闭口收翼原地悬停收招 (Frame 2)，收招完才允许飞走！
-                int recoverHold = sp.ActionAnimKind == 40 ? 4 : 8;
-                animSheetFrame = sp.ActionAnimTicks > recoverHold ? 5 : 2;
+                animSheetFrame = actProg < 0.18f ? 12 : (actProg < 0.78f ? 13 : 14);
                 hopOffsetY = 0f;
                 petTiltRad = 0f;
             }
             else
             {
-                // 10-slot progressive wingbeat across 5 distinct angles (0:+50° -> 1:+24° -> 2:0° -> 3:-30° -> 4:-58° -> 3 -> 2 -> 1)
-                int step10 = ((int)MathF.Floor(sp.WalkPhase) % 10 + 10) % 10;
-                animSheetFrame = step10 switch
-                {
-                    0 or 1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 or 6 => 4,
-                    7 => 3,
-                    8 => 2,
-                    _ => 1
-                };
+                int wingStep8 = ((int)MathF.Floor(sp.WalkPhase * 0.82f) % 8 + 8) % 8;
+                animSheetFrame = 4 + wingStep8;
+                if (sp.Vel.Length() < 0.55f && isPetBlinking && wingStep8 is 1 or 2 or 6)
+                    animSheetFrame = 3; // Calm mid-hover natural eye blink!
                 hopOffsetY = 0f;
                 petTiltRad = sp.Facing * Math.Clamp(sp.Vel.X * sp.Facing * 0.010f, -0.03f, 0.065f);
             }
         }
         else if (sp.LineId == "stone_golem")
         {
-            float stride = MathF.Abs(MathF.Sin(sp.WalkPhase));
-            hopOffsetY = isMoving ? (-stride * 7.5f) : 0f;
-            if (isMoving) { stretchX = 1f + (1f - stride) * 0.08f; stretchY = 1f - (1f - stride) * 0.07f; }
-            else { float br = MathF.Sin(sp.WalkPhase) * 0.02f; stretchX = 1f - br; stretchY = 1f + br; }
+            if (sp.ActionAnimTicks > 0)
+            {
+                animSheetFrame = actProg < 0.24f ? 12 : (actProg < 0.76f ? 13 : 14);
+                hopOffsetY = 0f;
+            }
+            else if (isMoving)
+            {
+                int walkStep8 = ((int)MathF.Floor(sp.WalkPhase) % 8 + 8) % 8;
+                animSheetFrame = 4 + walkStep8;
+                float stride = MathF.Abs(MathF.Sin(sp.WalkPhase * MathF.PI * 0.25f));
+                hopOffsetY = -stride * 2.0f;
+            }
+            else
+            {
+                int idleStep4 = ((int)(tSec * 5.2f) + (petPhaseHash & 3)) & 3;
+                animSheetFrame = isPetBlinking ? 3 : (idleStep4 switch { 0 => 0, 1 => 1, 2 => 2, _ => 1 });
+                hopOffsetY = 0f;
+            }
         }
         else if (sp.LineId == "flame_tiger")
         {
             bool tigerSprinting = sp.TigerGaitMode == 2 && moveSpd > 1.4f;
             if (sp.ActionAnimTicks > 0 && sp.ActionAnimKind is 50 or 51 or 52 or 53 or 54)
             {
-                animSheetFrame = sp.ActionAnimTicks > 6 ? 7 : 0; // Pounce/Roar -> brief planted recovery hold before moving!
+                if (sp.ActionAnimKind is 53 or 54)
+                {
+                    // 3阶/4阶虎啸奥义：伏低蓄势 (16) -> 四足稳踏地面怒吼爆发 (18) -> 稳健站立收招 (4)
+                    animSheetFrame = actProg < 0.22f ? 16 : (actProg < 0.84f ? 18 : 4);
+                }
+                else
+                {
+                    // 近身撕咬/火爪飞扑/炎轮冲锋：伏低蓄力 (16) -> 腾空利爪飞扑 (17) -> 落地挥爪咆哮收招 (18)
+                    animSheetFrame = actProg < 0.22f ? 16 : (actProg < 0.76f ? 17 : 18);
+                }
             }
             else if (tigerSprinting)
             {
-                int step4 = ((int)MathF.Floor(sp.WalkPhase) % 4 + 4) % 4;
-                animSheetFrame = step4 switch { 0 => 5, 1 => 1, 2 => 6, _ => 3 };
+                int galStep4 = ((int)MathF.Floor(sp.WalkPhase) % 4 + 4) % 4;
+                animSheetFrame = 12 + galStep4;
                 float boundArc = MathF.Max(0f, MathF.Sin(sp.WalkPhase * MathF.PI * 0.5f));
                 hopOffsetY = -boundArc * 2.4f;
                 petTiltRad = sp.Facing * 0.025f;
             }
             else if (moveSpd > 0.18f)
             {
-                // 走一走：真实四足交替迈步 (1:前后迈开 -> 2:抬爪屈膝 -> 3:腹下交叉换腿 -> 4:迈爪前踏)
-                int walkStep4 = ((int)MathF.Floor(sp.WalkPhase) % 4 + 4) % 4;
-                animSheetFrame = 1 + walkStep4;
+                // 8 帧丝滑四足交替巡游迈步 (Frames 4..11)
+                int walkStep8 = ((int)MathF.Floor(sp.WalkPhase) % 8 + 8) % 8;
+                animSheetFrame = 4 + walkStep8;
                 hopOffsetY = 0f;
             }
             else
             {
-                // 停一停：原地驻足/乖巧坐姿小憩 (Frame 0)
-                animSheetFrame = 0;
+                // 停一停：4 帧跃动火舌呼吸 + 自然眨眼待机 (Frames 0..3)
+                int idleStep4 = ((int)(tSec * 6.8f) + (petPhaseHash & 3)) & 3;
+                animSheetFrame = isPetBlinking ? 3 : (idleStep4 switch { 0 => 0, 1 => 1, 2 => 2, _ => 1 });
                 hopOffsetY = 0f;
-                float br = MathF.Sin(sp.WalkPhase) * 0.010f;
+                float br = MathF.Sin(tSec * 2.8f + (petPhaseHash & 7)) * 0.010f;
                 stretchX = 1f - br; stretchY = 1f + br;
             }
         }
         else
         {
-            hopOffsetY = -4.5f + MathF.Sin(sp.WalkPhase) * (isMoving ? 3.4f : 2.2f);
-            if (isMoving) { stretchX = 1.05f; stretchY = 0.96f; }
+            // Water Fairy & Purple Moon 16-frame sheets:
+            //   0..3 Living Idle + Blink, 4..11 8-Frame Droplet-Bounce / Fairy-Wing-Flutter / Tail-Glide / Seraph-Wingbeat,
+            //   12..14 3-Phase Multi-Frame Magic/Heal Cast, 15 Expressive '> <' Hurt!
+            bool groundedStepper = sp.LineId == "water_fairy" && evoForm <= 2;
+            if (sp.ActionAnimTicks > 0)
+            {
+                animSheetFrame = actProg < 0.24f ? 12 : (actProg < 0.78f ? 13 : 14);
+                hopOffsetY = groundedStepper ? 0f : -3.0f;
+            }
+            else if (isMoving)
+            {
+                int walkStep8 = ((int)MathF.Floor(sp.WalkPhase) % 8 + 8) % 8;
+                animSheetFrame = 4 + walkStep8;
+                hopOffsetY = groundedStepper
+                    ? (-MathF.Abs(MathF.Sin(sp.WalkPhase * MathF.PI * 0.25f)) * 2.2f)
+                    : (-3.0f + MathF.Sin(sp.WalkPhase * 0.78f) * 1.9f);
+            }
+            else
+            {
+                int idleStep4 = ((int)(tSec * 5.6f) + (petPhaseHash & 3)) & 3;
+                animSheetFrame = isPetBlinking ? 3 : (idleStep4 switch { 0 => 0, 1 => 1, 2 => 2, _ => 1 });
+                hopOffsetY = groundedStepper ? 0f : (-2.8f + MathF.Sin(tSec * 2.6f + (petPhaseHash & 7)) * 1.5f);
+            }
         }
 
         // 1) Compute action pose offsets & squash/stretch first so drawn body center (auraCenter) is exact across Forms 1..4
@@ -6527,19 +7645,19 @@ public partial class MainGame : Node2D
             int ak = sp.ActionAnimKind;
             if (ak == 10)
             {
-                float jab = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 14f, 0f, 1f) * MathF.PI);
+                float jab = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
                 actionOffsetX = sp.Facing * (12f * jab);
                 stretchX = 1f + 0.12f * jab; stretchY = 1f - 0.08f * jab;
             }
             else if (ak == 20)
             {
-                float puff = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 13f, 0f, 1f) * MathF.PI);
+                float puff = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
                 actionOffsetX = sp.Facing * (4.5f * puff);
                 stretchX = 1f + 0.10f * puff; stretchY = 1f - 0.08f * puff;
             }
             else if (ak == 30)
             {
-                float hop = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 14f, 0f, 1f) * MathF.PI);
+                float hop = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
                 actionOffsetY = -6f * hop;
                 stretchX = 1f + 0.08f * hop; stretchY = 1f - 0.06f * hop;
             }
@@ -6552,14 +7670,14 @@ public partial class MainGame : Node2D
             }
             else if (ak == 11)
             {
-                float lunge = MathF.Sin((1f - sp.ActionAnimTicks / 18f) * MathF.PI);
+                float lunge = MathF.Sin(actProg * MathF.PI);
                 actionOffsetX = sp.Facing * (18f * lunge);
                 actionOffsetY = -5f * lunge;
                 stretchX = 1f + 0.16f * lunge; stretchY = 1f - 0.16f * lunge;
             }
             else if (ak == 12)
             {
-                float hit = MathF.Abs(MathF.Sin((1f - sp.ActionAnimTicks / 22f) * MathF.PI * 2f));
+                float hit = MathF.Abs(MathF.Sin(actProg * MathF.PI * 2f));
                 actionOffsetX = sp.Facing * (10f + 7f * hit);
                 actionOffsetY = -3f * hit;
                 stretchX = 1f + 0.14f * hit; stretchY = 1f - 0.08f * hit;
@@ -6603,73 +7721,70 @@ public partial class MainGame : Node2D
             }
             else if (ak == 21)
             {
-                float puff = MathF.Sin((1f - sp.ActionAnimTicks / 16f) * MathF.PI);
+                float puff = MathF.Sin(actProg * MathF.PI);
                 actionOffsetX = sp.Facing * (4f * puff);
                 stretchX = 1f + 0.14f * puff; stretchY = 1f - 0.10f * puff;
             }
             else if (ak == 22 || ak == 2)
             {
-                float pulseCast = MathF.Sin((1f - sp.ActionAnimTicks / 18f) * MathF.PI);
+                float pulseCast = MathF.Sin(actProg * MathF.PI);
                 actionOffsetX = -sp.Facing * (5f * pulseCast); actionOffsetY = -5f * pulseCast;
                 stretchX = 1f - 0.08f * pulseCast; stretchY = 1f + 0.12f * pulseCast;
             }
             else if (ak == 23)
             {
-                float pNorm = 1f - sp.ActionAnimTicks / 22f;
-                float lift = MathF.Sin(pNorm * MathF.PI);
+                float lift = MathF.Sin(actProg * MathF.PI);
                 actionOffsetY = -12f * lift;
-                stretchX = 1f + 0.12f * MathF.Cos(pNorm * MathF.PI * 2f); stretchY = 1f + 0.08f * lift;
+                stretchX = 1f + 0.12f * MathF.Cos(actProg * MathF.PI * 2f); stretchY = 1f + 0.08f * lift;
             }
             else if (ak == 24)
             {
-                float ascend = MathF.Sin((1f - sp.ActionAnimTicks / 26f) * MathF.PI);
+                float ascend = MathF.Sin(actProg * MathF.PI);
                 actionOffsetY = -16f * ascend;
                 stretchX = 1f + 0.14f * ascend; stretchY = 1f + 0.08f * ascend;
             }
             else if (ak == 31)
             {
-                float hop = MathF.Sin((1f - sp.ActionAnimTicks / 20f) * MathF.PI);
+                float hop = MathF.Sin(actProg * MathF.PI);
                 actionOffsetY = -10f * hop;
                 stretchX = 1f - 0.08f * hop; stretchY = 1f + 0.14f * hop;
             }
             else if (ak == 32 || ak == 3)
             {
-                float hop = MathF.Sin((1f - sp.ActionAnimTicks / 26f) * MathF.PI);
+                float hop = MathF.Sin(actProg * MathF.PI);
                 actionOffsetY = -12f * hop; stretchX = 1f - 0.06f * hop; stretchY = 1f + 0.10f * hop;
             }
             else if (ak == 33)
             {
-                actionOffsetY = -14f * MathF.Sin((1f - sp.ActionAnimTicks / 26f) * MathF.PI);
+                actionOffsetY = -14f * MathF.Sin(actProg * MathF.PI);
             }
             else if (ak == 34)
             {
-                actionOffsetY = -12f * MathF.Sin((1f - sp.ActionAnimTicks / 32f) * MathF.PI);
+                actionOffsetY = -12f * MathF.Sin(actProg * MathF.PI);
             }
             else if (ak is 41 or 42 or 43 or 44)
             {
                 // 冰龙主动技原地悬停施法：零纵向脱离（确保龙口 100% 咬合龙息喷口不漂移），仅起手瞬间有 2px 吐息反冲顿感！
-                float tot = ak == 44 ? 44f : (ak == 43 ? 34f : 32f);
-                float pNorm = Math.Clamp(1f - sp.ActionAnimTicks / tot, 0f, 1f);
-                actionOffsetX = pNorm < 0.22f ? (-sp.Facing * 2.2f * MathF.Sin((pNorm / 0.22f) * MathF.PI)) : 0f;
+                actionOffsetX = actProg < 0.22f ? (-sp.Facing * 2.2f * MathF.Sin((actProg / 0.22f) * MathF.PI)) : 0f;
                 actionOffsetY = 0f;
             }
             else if (ak == 50) // 赤焰华虎 3s普攻【烈焰撕咬】
             {
-                float pounce = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 14f, 0f, 1f) * MathF.PI);
+                float pounce = MathF.Sin(actProg * MathF.PI);
                 actionOffsetX = sp.Facing * (11f * pounce);
                 actionOffsetY = -4f * pounce;
                 stretchX = 1f + 0.13f * pounce; stretchY = 1f - 0.07f * pounce;
             }
             else if (ak == 51) // 1阶 豆豆虎：《火爪飞扑》
             {
-                float leap = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
+                float leap = MathF.Sin(actProg * MathF.PI);
                 actionOffsetX = sp.Facing * (16f * leap);
                 actionOffsetY = -10f * leap;
                 stretchX = 1f + 0.15f * leap; stretchY = 1f - 0.08f * leap;
             }
             else if (ak == 52) // 2阶 烈焰战虎：《炎轮冲锋》
             {
-                float rush = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 22f, 0f, 1f) * MathF.PI);
+                float rush = MathF.Sin(actProg * MathF.PI);
                 actionOffsetX = sp.Facing * (14f * rush);
                 actionOffsetY = -5f * rush;
                 stretchX = 1f + 0.16f * rush; stretchY = 1f - 0.10f * rush;
@@ -6694,8 +7809,7 @@ public partial class MainGame : Node2D
         float hurtNorm = Math.Clamp(sp.HurtRecoilTicks / 28f, 0f, 1f);
         if (sp.HurtRecoilTicks > 0)
         {
-            if (sp.LineId == "frost_dragon") animSheetFrame = 6;
-            else if (sp.LineId == "flame_tiger") animSheetFrame = 8;
+            animSheetFrame = Math.Max(0, animTotalFrames - 1);
             float hurtCurve = hurtNorm * hurtNorm;
             petTiltRad = sp.HurtDir * (0.24f * hurtCurve);
             if (hurtNorm > 0.72f)
@@ -6724,7 +7838,7 @@ public partial class MainGame : Node2D
         float szW = petBaseSz * revScale * stretchX;
         float szH = petBaseSz * revScale * stretchY;
         float surfBelowY = _world.GetSurfaceYBelow(pos.X, pos.Y + 18f);
-        float pawPadShift = sp.LineId == "flame_tiger" ? (szH * (4.2f / 160f)) : 0f;
+        float pawPadShift = canFly ? 0f : (szH * (4.0f / 160f));
         float petBottomY = canFly
             ? MathF.Min(drawPos.Y + szH * 0.46f, surfBelowY)
             : (MathF.Min(pos.Y + 18f + hopOffsetY + actionOffsetY, surfBelowY) + pawPadShift);
@@ -6744,41 +7858,37 @@ public partial class MainGame : Node2D
             int ak = sp.ActionAnimKind;
             if (ak == 11 && _vfxPetStoneRoll != null)
             {
-                float lunge = MathF.Sin((1f - sp.ActionAnimTicks / 18f) * MathF.PI);
+                float lunge = MathF.Sin(actProg * MathF.PI);
                 float sc = 0.86f + 0.20f * lunge;
                 DrawSpriteAnchoredBottom(_vfxPetStoneRoll, new Vector2(pos.X + sp.Facing * (4f + 8f * lunge), surfBelowY + 4f), 58f * sc, 36f * sc, sp.Facing < 0, new Color(1f, 1f, 1f, 0.86f * lunge));
             }
             else if (ak == 24 && _vfxPetMoonRing != null)
             {
-                float ascend = MathF.Sin((1f - sp.ActionAnimTicks / 26f) * MathF.PI);
+                float ascend = MathF.Sin(actProg * MathF.PI);
                 DrawSpriteAnchoredBottom(_vfxPetMoonRing, new Vector2(pos.X, surfBelowY + 4f), 66f + ascend * 16f, 51f + ascend * 12f, false, new Color(1f, 1f, 1f, 0.66f * ascend));
             }
             else if ((ak == 32 || ak == 3) && _vfxPetWaterLotus != null)
             {
-                float pNorm = 1f - sp.ActionAnimTicks / 26f;
-                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 4f), 48f + pNorm * 20f, 25f + pNorm * 10f, false, new Color(0.68f, 0.96f, 1f, 0.72f * (1f - pNorm * 0.72f)));
+                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 4f), 48f + actProg * 20f, 25f + actProg * 10f, false, new Color(0.68f, 0.96f, 1f, 0.72f * (1f - actProg * 0.72f)));
             }
             else if (ak == 33 && _vfxPetWaterLotus != null)
             {
-                float pNorm = 1f - sp.ActionAnimTicks / 26f;
-                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 4f), 62f + pNorm * 22f, 32f + pNorm * 12f, false, new Color(1f, 1f, 1f, 0.80f * (1f - pNorm * 0.72f)));
+                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 4f), 62f + actProg * 22f, 32f + actProg * 12f, false, new Color(1f, 1f, 1f, 0.80f * (1f - actProg * 0.72f)));
             }
             else if (ak == 34 && _vfxPetWaterLotus != null)
             {
-                float pNorm = 1f - sp.ActionAnimTicks / 32f;
-                float fade = 1f - pNorm * 0.80f;
-                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 5f), 86f + pNorm * 44f, 44f + pNorm * 22f, true, new Color(0.62f, 0.96f, 1f, 0.54f * fade));
-                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 4f), 62f + pNorm * 22f, 32f + pNorm * 12f, false, new Color(1f, 0.98f, 0.90f, 0.82f * fade));
+                float fade = 1f - actProg * 0.80f;
+                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 5f), 86f + actProg * 44f, 44f + actProg * 22f, true, new Color(0.62f, 0.96f, 1f, 0.54f * fade));
+                DrawSpriteAnchoredBottom(_vfxPetWaterLotus, new Vector2(pos.X, surfBelowY + 4f), 62f + actProg * 22f, 32f + actProg * 12f, false, new Color(1f, 0.98f, 0.90f, 0.82f * fade));
             }
             else if (ak == 44 && _texSoftRadialGlow != null)
             {
-                float majesty = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 34f, 0f, 1f) * MathF.PI);
+                float majesty = MathF.Sin(actProg * MathF.PI);
                 DrawVfxCentered(_texSoftRadialGlow, auraCenter, 78f + majesty * 18f, 56f + majesty * 14f, false, new Color(0.68f, 0.94f, 1f, 0.22f * majesty));
             }
             else if ((ak == 53 || ak == 54) && _texSoftRadialGlow != null)
             {
-                float denom = ak == 54 ? 34f : 26f;
-                float amp = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / denom, 0f, 1f) * MathF.PI);
+                float amp = MathF.Sin(actProg * MathF.PI);
                 DrawVfxCentered(_texSoftRadialGlow, auraCenter, 74f + amp * 20f, 54f + amp * 14f, false, new Color(1f, 0.45f, 0.14f, 0.24f * amp));
             }
         }
@@ -6786,7 +7896,7 @@ public partial class MainGame : Node2D
             DrawVfxCentered(_texSoftRadialGlow, auraCenter, 36f + absorbAp * 16f, 36f + absorbAp * 16f, false, new Color(1f, 0.92f, 0.45f, 0.26f + absorbAp * 0.20f));
 
         // Refined subtle aura scaled tightly to compact pet stature
-        float stSec = Time.GetTicksMsec() * 0.003f;
+        float stSec = _simRenderSec * 3.0f;
         Color starAuraCol = sp.LineId == "frost_dragon"
             ? (evoForm >= 4 ? new Color("#7dd3fc") : new Color("#bae6fd"))
             : (sp.LineId == "flame_tiger"
@@ -6865,22 +7975,22 @@ public partial class MainGame : Node2D
             float fwdX = szW * 0.34f;
             if (ak == 10 && _vfxPetStoneFist != null)
             {
-                float jab = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 14f, 0f, 1f) * MathF.PI);
+                float jab = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
                 DrawVfxCentered(_vfxPetStoneFist, auraCenter + new Vector2(sp.Facing * (fwdX + 8f * jab), 1f), 40f, 21f, sp.Facing < 0, new Color(1f, 1f, 1f, 0.78f * jab));
             }
             else if (ak == 20 && _vfxPetMoonDew != null)
             {
-                float puff = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 13f, 0f, 1f) * MathF.PI);
+                float puff = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
                 DrawVfxCentered(_vfxPetMoonDew, auraCenter + new Vector2(sp.Facing * (fwdX + 2f), -1f), 17f + puff * 5f, 15f + puff * 4f, sp.Facing < 0, new Color(1f, 1f, 1f, 0.58f * puff));
             }
             else if (ak == 30 && _vfxPetWaterSprout != null)
             {
-                float hop = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 14f, 0f, 1f) * MathF.PI);
+                float hop = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
                 DrawVfxCentered(_vfxPetWaterSprout, auraCenter + new Vector2(sp.Facing * fwdX, -1f), 25f + hop * 6f, 23f + hop * 5f, sp.Facing < 0, new Color(0.82f, 0.98f, 1f, 0.68f * hop));
             }
             else if (ak == 40 && _texSoftRadialGlow != null)
             {
-                float snap = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 14f, 0f, 1f) * MathF.PI);
+                float snap = MathF.Sin(Math.Clamp(1f - sp.ActionAnimTicks / 18f, 0f, 1f) * MathF.PI);
                 DrawVfxCentered(_texSoftRadialGlow, auraCenter + new Vector2(sp.Facing * (fwdX + 4f), -2f), 20f + snap * 6f, 16f + snap * 4f, false, new Color(0.68f, 0.94f, 1f, 0.36f * snap));
             }
             else if (ak == 12 && _vfxPetStoneFist != null)
@@ -6976,6 +8086,73 @@ public partial class MainGame : Node2D
         // 灵宠血条已整合至顶部人物状态栏下方副槽，战场内不再头顶挂血条跟随，保持受击表情与画面绝对干净！
     }
 
+    private void DrawGaleVortices()
+    {
+        for (int vi = 0; vi < _world.GaleVortices.Count; vi++)
+        {
+            var gv = _world.GaleVortices[vi];
+            float p = 1f - Math.Clamp(gv.TicksLeft / (float)Math.Max(1, gv.MaxTicks), 0f, 1f);
+            float rise = p < 0.14f ? EaseOutCubic(p / 0.14f) : 1f;
+            float fade = p > 0.80f ? Math.Clamp((1f - p) / 0.20f, 0f, 1f) : 1f;
+            float groundY = MathF.Min(gv.Y, SimulationWorld.GroundY - 2f);
+            Vector2 gPos = new(gv.X, groundY);
+            bool isFrost = gv.FusionTheme == 1;
+            bool isTiger = gv.FusionTheme == 2;
+
+            float vPhaseSeed = (gv.Id & 31) * 1.7f;
+            float spinFlipPhase = (_simRenderSec * 15f + vPhaseSeed);
+            bool flipA = ((int)spinFlipPhase % 2) == 1;
+            float swayX = MathF.Sin(_simRenderSec * 11f + vPhaseSeed) * 3.5f;
+            float breathW = 0.96f + 0.08f * MathF.Sin(_simRenderSec * 13f + vPhaseSeed);
+            float colW = Math.Clamp(gv.Radius * 0.92f, 96f, 148f) * rise * breathW;
+            float colH = (156f + 12f * MathF.Cos(_simRenderSec * 9f + vPhaseSeed)) * rise;
+
+            // 1) Ground-plane 2.5D dust/elemental suction ripple (true 0.26 2.5D perspective, zero 2D torso rings!)
+            Color poolCol = isFrost ? new Color(0.28f, 0.88f, 1.0f, 0.30f * fade)
+                : (isTiger ? new Color(1.0f, 0.36f, 0.10f, 0.32f * fade) : new Color(0.34f, 0.94f, 0.68f, 0.28f * fade));
+            float outerRx = gv.Radius * 0.92f * rise;
+            DrawPerspectiveEllipseFilled(gPos, outerRx, outerRx * 0.26f, new Color(poolCol.R, poolCol.G, poolCol.B, poolCol.A * 0.42f));
+            float gRx = gv.Radius * 0.68f * rise;
+            float gRy = gRx * 0.26f;
+            DrawPerspectiveEllipseFilled(gPos, gRx, gRy, poolCol);
+            if (isFrost && _vfxFusionRingIce != null)
+                DrawVfxCentered(_vfxFusionRingIce, gPos + new Vector2(0f, -2f), colW * 1.12f, colW * 0.30f, flipA, new Color(0.84f, 0.98f, 1.12f, 0.76f * fade));
+            else if (isTiger && _vfxFusionRingFire != null)
+                DrawVfxCentered(_vfxFusionRingFire, gPos + new Vector2(0f, -2f), colW * 1.14f, colW * 0.30f, flipA, new Color(1.18f, 0.66f, 0.38f, 0.78f * fade));
+            else if (_vfxDoubleJumpRipple != null)
+                DrawVfxCentered(_vfxDoubleJumpRipple, gPos + new Vector2(0f, -1f), colW * 1.08f, colW * 0.28f, flipA, new Color(0.68f, 1.0f, 0.84f, 0.72f * fade));
+
+            // 2) Tall vertical swirling wind/blizzard/firestorm tornado column
+            if (_texSoftRadialGlow != null)
+                DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(swayX * 0.5f, -colH * 0.48f), colW * 1.18f, colH * 1.05f, false, poolCol);
+
+            Texture2D? colTex = isFrost
+                ? (_vfxSwDragonWhirlwind ?? _vfxArWindVortex)
+                : (isTiger ? (_vfxSwTigerWhirlwind ?? _vfxArWindVortex) : (_vfxArWindVortex ?? _vfxWhirlwind));
+            if (colTex != null)
+            {
+                Color colTint = isFrost ? new Color(0.76f, 0.98f, 1.18f, 0.92f * fade)
+                    : (isTiger ? new Color(1.20f, 0.72f, 0.40f, 0.92f * fade) : new Color(1.02f, 1.04f, 0.98f, 0.90f * fade));
+                DrawSpriteAnchoredBottom(colTex, gPos + new Vector2(swayX, 2f), colW, colH, flipA, colTint);
+                // Secondary inner counter-swirl layer + 3 rising wind-ribbon spirals for continuous 126-tick vitality!
+                DrawSpriteAnchoredBottom(colTex, gPos + new Vector2(-swayX * 0.6f, 1f), colW * 0.74f, colH * 0.90f, !flipA,
+                    new Color(colTint.R * 1.06f, colTint.G * 1.06f, colTint.B * 1.04f, 0.50f * fade));
+                var ribTex = isFrost ? (_vfxFusionRingIce ?? _vfxDoubleJumpRipple) : (isTiger ? (_vfxFusionRingFire ?? _vfxDoubleJumpRipple) : _vfxDoubleJumpRipple);
+                if (ribTex != null)
+                {
+                    for (int ri = 0; ri < 3; ri++)
+                    {
+                        float h01 = ((_simRenderSec * 1.45f + ri * 0.33f + (gv.Id & 15) * 0.19f) % 1f);
+                        float rFade = MathF.Sin(h01 * MathF.PI) * fade;
+                        float rW = colW * (0.48f + h01 * 0.56f);
+                        DrawVfxCentered(ribTex, gPos + new Vector2(MathF.Sin(_simRenderSec * 12f + ri * 2.1f) * 6f, -h01 * colH * 0.92f),
+                            rW, rW * 0.24f, (ri % 2) == 1, new Color(colTint.R, colTint.G, colTint.B, 0.42f * rFade));
+                    }
+                }
+            }
+        }
+    }
+
     private void DrawProjectilesAndOrbs()
     {
         foreach (var pr in _world.Projectiles)
@@ -7034,8 +8211,10 @@ public partial class MainGame : Node2D
                     "dragon_tornado" => new Color("#bae6fd"),
                     "tiger_fang" => new Color("#fb923c"),
                     "tiger_wheel" or "fusion_tiger_wheel" => new Color("#f97316"),
-                    "fusion_frost_wheel" => new Color("#7dd3fc"),
+                    "fusion_frost_wheel" or "fusion_frost_spear" or "fusion_frost_scythe" => new Color("#7dd3fc"),
+                    "fusion_tiger_fang" or "fusion_tiger_scythe" => new Color("#fb923c"),
                     "staff_orb" => new Color("#fb923c"),
+                    "run_arcane_bolt" => new Color("#38bdf8"),
                     "scythe_wave" => new Color("#e879f9"),
                     "spirit_bolt" => new Color("#c084fc"),
                     "boss_spore" or "mob_spore" => new Color("#f43f5e"),
@@ -7049,6 +8228,10 @@ public partial class MainGame : Node2D
                     "boss_ice_orb" => new Color("#38bdf8"),
                     _ => pr.IsEnemy ? new Color("#ef4444") : new Color("#38bdf8")
                 };
+                if (pr.IsEnemy && TryDrawBossProjectile(pr, pos))
+                {
+                    continue;
+                }
                 if (pr.IsEnemy && pr.Style == "boss_boulder")
                 {
                     float spinR = _simRenderSec * 11f * (pr.Vel.X >= 0 ? 1f : -1f);
@@ -7121,12 +8304,178 @@ public partial class MainGame : Node2D
                         DrawVfxCentered(_vfxPetMoonDew, pos, pr.Radius * 2.3f, pr.Radius * 2.0f, false, new Color(1.15f, 0.42f, 0.68f, 0.95f), _simRenderSec * 7f);
                     }
                 }
-                else if (pr.Style is "ice_bead" or "golem_shard" or "ice_freeze" or "ice_prism" or "ice_star" or "water_drop" or "dragon_fang" or "dragon_tornado" or "tiger_fang" or "tiger_wheel" or "fusion_frost_wheel" or "fusion_tiger_wheel")
+                else if (pr.Style is "archer_air_arrow" or "archer_arrow" or "archer_gale_arrow" or "archer_spiral_arrow" or "archer_frost_arrow" or "archer_tiger_arrow" or "archer_frost_spiral" or "archer_tiger_spiral" or "archer_falcon_bolt" or "archer_rain_arrow" or "archer_rain_frost" or "archer_rain_tiger" or "unarmed_spark")
+                {
+                    Vector2 pv = new(pr.Vel.X, pr.Vel.Y);
+                    Vector2 fwd = pv.LengthSquared() > 0.01f ? pv.Normalized() : Vector2.Right;
+                    float rot = MathF.Atan2(fwd.Y, fwd.X);
+                    if (pr.Style == "unarmed_spark")
+                    {
+                        if (_texSoftRadialGlow != null)
+                        {
+                            DrawVfxCentered(_texSoftRadialGlow, pos - fwd * 8f, 22f, 14f, false, new Color(0.45f, 0.88f, 1f, 0.34f), rot);
+                            DrawVfxCentered(_texSoftRadialGlow, pos, 26f, 20f, false, new Color(0.68f, 0.94f, 1f, 0.56f), rot);
+                        }
+                        DrawFlashStar4(pos, 9.5f, 2.5f, new Color(0.55f, 0.92f, 1f, 0.92f), Colors.White, _simRenderSec * 12f);
+                    }
+                    else if (pr.Style == "archer_falcon_bolt")
+                    {
+                        bool flipF = fwd.X < 0f;
+                        float fRot = flipF ? MathF.Atan2(-fwd.Y, -fwd.X) : rot;
+                        bool isFrost = pr.FusionTheme == 1;
+                        bool isTiger = pr.FusionTheme == 2;
+                        Color fGlow = isFrost ? new Color(0.32f, 0.90f, 1f, 0.42f) : (isTiger ? new Color(1f, 0.42f, 0.10f, 0.45f) : new Color(1f, 0.86f, 0.34f, 0.42f));
+                        Color fTint = isFrost ? new Color(0.76f, 0.98f, 1.18f, 0.98f) : (isTiger ? new Color(1.16f, 0.78f, 0.48f, 0.98f) : new Color(1.06f, 1.04f, 0.98f, 0.98f));
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 3; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 11f), 38f - ti * 6f, 20f - ti * 3f, false, new Color(fGlow.R, fGlow.G, fGlow.B, 0.42f - ti * 0.10f), rot);
+                            DrawVfxCentered(_texSoftRadialGlow, pos, 58f, 34f, false, fGlow, rot);
+                        }
+                        if (_vfxArFalconBolt != null)
+                            DrawVfxCentered(_vfxArFalconBolt, pos, 74f, 50f, flipF, fTint, fRot);
+                        else if (_vfxArSpiralArrow != null)
+                            DrawVfxCentered(_vfxArSpiralArrow, pos, 64f, 28f, false, fTint, rot);
+                    }
+                    else if (pr.Style is "archer_rain_arrow" or "archer_rain_frost" or "archer_rain_tiger")
+                    {
+                        bool rFrost = pr.Style == "archer_rain_frost";
+                        bool rTiger = pr.Style == "archer_rain_tiger";
+                        Color rGlow = rFrost ? new Color(0.32f, 0.90f, 1f, 0.38f) : (rTiger ? new Color(1f, 0.38f, 0.10f, 0.42f) : new Color(1f, 0.84f, 0.32f, 0.38f));
+                        Color rTint = rFrost ? new Color(0.72f, 0.96f, 1.18f, 0.96f) : (rTiger ? new Color(1.18f, 0.72f, 0.42f, 0.96f) : new Color(1.06f, 1.02f, 0.94f, 0.96f));
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 2; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 13f), 34f - ti * 6f, 13f - ti * 2f, false, new Color(rGlow.R, rGlow.G, rGlow.B, 0.38f - ti * 0.12f), rot);
+                        }
+                        if (_vfxArRainArrow != null)
+                            DrawVfxCentered(_vfxArRainArrow, pos, 54f, 22.5f, false, rTint, rot);
+                        if (rFrost || rTiger)
+                            DrawFlashStar4(pos - fwd * 14f, 7.5f, 2.0f, rGlow, Colors.White, _simRenderSec * 14f + pr.Id);
+                    }
+                    else if (pr.Style is "archer_spiral_arrow" or "archer_frost_spiral" or "archer_tiger_spiral")
+                    {
+                        bool sFrost = pr.Style == "archer_frost_spiral";
+                        bool sTiger = pr.Style == "archer_tiger_spiral";
+                        bool isBigSkill = pr.Radius >= 18f;
+                        float sc = isBigSkill ? 1.36f : 1.02f;
+                        Color sGlow = sFrost ? new Color(0.30f, 0.90f, 1f, 0.46f) : (sTiger ? new Color(1f, 0.38f, 0.10f, 0.48f) : new Color(0.36f, 0.96f, 0.74f, 0.44f));
+                        Color sTint = sFrost ? new Color(0.76f, 0.98f, 1.16f, 0.98f) : (sTiger ? new Color(1.20f, 0.72f, 0.42f, 0.98f) : new Color(1.04f, 1.06f, 1.0f, 0.98f));
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 4; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 11f * sc), (38f - ti * 5.5f) * sc, (20f - ti * 2.8f) * sc, false, new Color(sGlow.R, sGlow.G, sGlow.B, 0.44f - ti * 0.09f), rot);
+                        }
+                        if (_vfxArSpiralArrow != null)
+                            DrawVfxCentered(_vfxArSpiralArrow, pos, 62f * sc, 38.5f * sc, false, sTint, rot);
+                        if (sFrost || sTiger || isBigSkill)
+                            DrawFlashStar4(pos - fwd * (16f * sc), 9f * sc, 2.2f * sc, sGlow, Colors.White, _simRenderSec * 16f + pr.Id);
+                    }
+                    else if (pr.Style == "archer_air_arrow")
+                    {
+                        // 无箭空气箭：半透明淡青白气流短矢，保持 2.39:1 原生锐利比例且明显轻薄于实体羽箭！
+                        if (_texSoftRadialGlow != null)
+                            DrawVfxCentered(_texSoftRadialGlow, pos - fwd * 8f, 26f, 9f, false, new Color(0.78f, 0.96f, 1f, 0.24f), rot);
+                        if (_vfxArRainArrow != null)
+                            DrawVfxCentered(_vfxArRainArrow, pos, 36f, 15f, false, new Color(0.84f, 0.98f, 1f, 0.52f), rot);
+                        else if (_vfxThrust != null)
+                            DrawVfxCentered(_vfxThrust, pos, 34f, 11f, pr.Vel.X < 0f, new Color(0.84f, 0.98f, 1f, 0.48f));
+                    }
+                    else
+                    {
+                        // 实体羽箭：严格按 PNG 原生纵横比绘制，彻底消除横向压扁！
+                        bool aFrost = pr.Style == "archer_frost_arrow";
+                        bool aTiger = pr.Style == "archer_tiger_arrow";
+                        bool aGale  = pr.Style == "archer_gale_arrow";
+                        Texture2D? arrTex = aFrost ? (_texWpDragonArrow ?? _texWpArrowGale)
+                            : (aTiger ? (_texWpTigerArrow ?? _texWpArrowSerrated)
+                            : (aGale ? (_texWpArrowGale ?? _texWpArrowBodkin) : (_texWpArrowBodkin ?? _vfxArRainArrow)));
+                        Color trailCol = aFrost ? new Color(0.36f, 0.92f, 1f, 0.38f)
+                            : (aTiger ? new Color(1f, 0.44f, 0.12f, 0.40f)
+                            : (aGale ? new Color(0.38f, 0.96f, 0.72f, 0.36f) : new Color(1f, 0.92f, 0.66f, 0.28f)));
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 2; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 10f), 26f - ti * 4f, 9f - ti * 1.5f, false, new Color(trailCol.R, trailCol.G, trailCol.B, trailCol.A - ti * 0.09f), rot);
+                        }
+                        if (arrTex != null)
+                        {
+                            float targetLen = pr.VolleyGroupId > 0 ? 45f : 44f;
+                            Vector2 tSz = arrTex.GetSize();
+                            float sprRot = arrTex == _vfxArRainArrow ? rot : (rot + MathF.PI * 0.5f);
+                            float w = arrTex == _vfxArRainArrow ? targetLen : MathF.Max(8.2f, targetLen * (tSz.X / MathF.Max(1f, tSz.Y)));
+                            float h = arrTex == _vfxArRainArrow ? targetLen * (tSz.Y / MathF.Max(1f, tSz.X)) : targetLen;
+                            DrawVfxCentered(arrTex, pos, w, h, false, Colors.White, sprRot);
+                        }
+                    }
+                }
+                else if (pr.Style == "run_arcane_bolt")
                 {
                     Vector2 pv = new Vector2(pr.Vel.X, pr.Vel.Y);
                     Vector2 fwd = pv.LengthSquared() > 0.01f ? pv.Normalized() : Vector2.Right;
                     float rot = MathF.Atan2(fwd.Y, fwd.X);
-                    if (pr.Style == "fusion_frost_wheel" && (_vfxFusionFrostWheel != null || _vfxStarWheel != null))
+                    if (_texSoftRadialGlow != null)
+                    {
+                        for (int ti = 1; ti <= 3; ti++)
+                            DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 9f), 32f - ti * 6f, 16f - ti * 2.5f, false, new Color(0.28f, 0.84f, 1f, 0.44f - ti * 0.11f), rot);
+                        DrawVfxCentered(_texSoftRadialGlow, pos, 44f, 24f, false, new Color(0.55f, 0.92f, 1f, 0.42f), rot);
+                    }
+                    if (_vfxPetMoonSpear != null)
+                        DrawVfxCentered(_vfxPetMoonSpear, pos + fwd * 4f, 54f, 20f, false, new Color(0.86f, 0.98f, 1f, 0.96f), rot);
+                    else if (_vfxThrust != null)
+                        DrawVfxCentered(_vfxThrust, pos, 52f, 20f, pr.Vel.X < 0f, new Color(0.70f, 0.96f, 1f, 0.94f));
+                }
+                else if (pr.Style is "ice_bead" or "golem_shard" or "ice_freeze" or "ice_prism" or "ice_star" or "water_drop" or "dragon_fang" or "dragon_tornado" or "tiger_fang" or "tiger_wheel" or "fusion_frost_wheel" or "fusion_tiger_wheel" or "fusion_frost_spear" or "fusion_frost_scythe" or "fusion_tiger_fang" or "fusion_tiger_scythe")
+                {
+                    Vector2 pv = new Vector2(pr.Vel.X, pr.Vel.Y);
+                    Vector2 fwd = pv.LengthSquared() > 0.01f ? pv.Normalized() : Vector2.Right;
+                    float rot = MathF.Atan2(fwd.Y, fwd.X);
+                    if (pr.Style == "fusion_frost_spear" && (_vfxProjDragonWandSpear != null || _vfxPetMoonSpear != null))
+                    {
+                        var spTex = _vfxProjDragonWandSpear ?? _vfxPetMoonSpear!;
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 2; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 9f), 26f - ti * 5f, 13f - ti * 2f, false, new Color(0.42f, 0.92f, 1f, 0.42f - ti * 0.12f), rot);
+                            DrawVfxCentered(_texSoftRadialGlow, pos, 44f, 20f, false, new Color(0.56f, 0.95f, 1f, 0.36f), rot);
+                        }
+                        DrawVfxCentered(spTex, pos, 48f, 22f, false, Colors.White, rot);
+                    }
+                    else if (pr.Style == "fusion_frost_scythe" && (_vfxProjDragonScytheWave != null || _vfxFusionFrostSlash != null))
+                    {
+                        var scTex = _vfxProjDragonScytheWave ?? _vfxFusionFrostSlash!;
+                        float pitch = MathF.Atan2(fwd.Y, MathF.Max(0.05f, MathF.Abs(fwd.X))) * (pr.Vel.X < 0f ? -1f : 1f);
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 2; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 10f), 32f - ti * 5f, 44f - ti * 6f, false, new Color(0.38f, 0.90f, 1f, 0.38f - ti * 0.11f), pitch);
+                        }
+                        DrawVfxCentered(scTex, pos, 48f, 54f, pr.Vel.X < 0f, new Color(1.04f, 1.04f, 1f, 0.96f), pitch);
+                    }
+                    else if (pr.Style == "fusion_tiger_fang" && (_vfxProjTigerWandFang != null || _vfxPetTigerClaw != null))
+                    {
+                        var fgTex = _vfxProjTigerWandFang ?? _vfxPetTigerClaw!;
+                        float pitch = MathF.Atan2(fwd.Y, MathF.Max(0.05f, MathF.Abs(fwd.X))) * (pr.Vel.X < 0f ? -1f : 1f);
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 2; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 9f), 28f - ti * 5f, 16f - ti * 3f, false, new Color(1f, 0.42f, 0.10f, 0.46f - ti * 0.13f), rot);
+                            DrawVfxCentered(_texSoftRadialGlow, pos, 46f, 24f, false, new Color(1f, 0.46f, 0.12f, 0.38f), rot);
+                        }
+                        DrawVfxCentered(fgTex, pos, 48f, 24f, pr.Vel.X < 0f, Colors.White, pitch);
+                    }
+                    else if (pr.Style == "fusion_tiger_scythe" && (_vfxProjTigerScytheWave != null || _vfxPetTigerClaw != null))
+                    {
+                        var scTex = _vfxProjTigerScytheWave ?? _vfxPetTigerClaw!;
+                        float pitch = MathF.Atan2(fwd.Y, MathF.Max(0.05f, MathF.Abs(fwd.X))) * (pr.Vel.X < 0f ? -1f : 1f);
+                        if (_texSoftRadialGlow != null)
+                        {
+                            for (int ti = 1; ti <= 2; ti++)
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 10f), 32f - ti * 5f, 44f - ti * 6f, false, new Color(1f, 0.38f, 0.08f, 0.42f - ti * 0.12f), pitch);
+                        }
+                        DrawVfxCentered(scTex, pos, 46f, 54f, pr.Vel.X < 0f, new Color(1.06f, 1.02f, 1f, 0.96f), pitch);
+                    }
+                    else if (pr.Style == "fusion_frost_wheel" && (_vfxFusionFrostWheel != null || _vfxStarWheel != null))
                     {
                         var fwTex = _vfxFusionFrostWheel ?? _vfxStarWheel!;
                         float spinAng = _simRenderSec * 15f * (pr.Vel.X >= 0f ? 1f : -1f) + pr.Id;
@@ -7138,16 +8487,19 @@ public partial class MainGame : Node2D
                         }
                         DrawVfxCentered(fwTex, pos, 36f, 36f, false, Colors.White, spinAng);
                     }
-                    else if (pr.Style == "fusion_tiger_wheel" && _vfxPetTigerWheel != null)
+                    else if (pr.Style == "fusion_tiger_wheel" && (_vfxMgTigerStarWheel != null || _vfxPetTigerWheel != null))
                     {
                         float spinAng = _simRenderSec * 15f * (pr.Vel.X >= 0f ? 1f : -1f) + pr.Id;
                         if (_texSoftRadialGlow != null)
                         {
                             for (int ti = 1; ti <= 3; ti++)
-                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 7.5f), 28f - ti * 4.5f, 19f - ti * 3f, false, new Color(1f, 0.46f, 0.12f, 0.42f - ti * 0.10f), rot);
-                            DrawVfxCentered(_texSoftRadialGlow, pos, 46f, 36f, false, new Color(1f, 0.45f, 0.12f, 0.32f), rot);
+                                DrawVfxCentered(_texSoftRadialGlow, pos - fwd * (ti * 7.5f), 28f - ti * 4.5f, 19f - ti * 3f, false, new Color(1f, 0.38f, 0.10f, 0.44f - ti * 0.10f), rot);
+                            DrawVfxCentered(_texSoftRadialGlow, pos, 44f, 44f, false, new Color(1f, 0.38f, 0.08f, 0.36f));
                         }
-                        DrawVfxCentered(_vfxPetTigerWheel, pos, 46f, 34f, pr.Vel.X < 0f, new Color(1f, 0.97f, 0.90f, 0.92f), spinAng * 0.18f);
+                        if (_vfxMgTigerStarWheel != null)
+                            DrawVfxCentered(_vfxMgTigerStarWheel, pos, 36f, 36f, false, Colors.White, spinAng);
+                        else
+                            DrawVfxCentered(_vfxPetTigerWheel!, pos, 46f, 34f, pr.Vel.X < 0f, new Color(1f, 0.97f, 0.90f, 0.92f), spinAng * 0.18f);
                     }
                     else if (pr.Style == "tiger_wheel" && _vfxPetTigerWheel != null)
                     {
@@ -7240,59 +8592,171 @@ public partial class MainGame : Node2D
 
         _lockedIds.Clear();
         var lockedIds = _lockedIds;
+        int activeLockTheme = 0;
         for (int i = 0; i < _world.Orbs.Pool.Length; i++)
         {
             var o = _world.Orbs.Pool[i];
             if (!o.Active) continue;
-            if (o.TargetEnemyId >= 0) lockedIds.Add(o.TargetEnemyId);
+            if (o.TargetEnemyId >= 0)
+            {
+                lockedIds.Add(o.TargetEnemyId);
+                activeLockTheme = o.FusionTheme;
+            }
 
             bool frostOrb = o.FusionTheme == 1;
             bool tigerOrb = o.FusionTheme == 2;
-            Color trCol = frostOrb ? new Color(0.45f, 0.90f, 1f, 1f) : (tigerOrb ? new Color(1f, 0.44f, 0.10f, 1f) : new Color(1f, 0.54f, 0.18f, 1f));
+            bool baseFireball = !frostOrb && !tigerOrb;
+            Color trOuter = frostOrb
+                ? new Color(0.28f, 0.86f, 1.0f, 1f)
+                : (tigerOrb ? new Color(1.0f, 0.26f, 0.06f, 1f) : new Color(1.0f, 0.38f, 0.08f, 1f));
+            Color trInner = frostOrb
+                ? new Color(0.84f, 0.98f, 1.0f, 1f)
+                : (tigerOrb ? new Color(1.0f, 0.82f, 0.28f, 1f) : new Color(1.0f, 0.94f, 0.58f, 1f));
+
+            Vector2 p = GetInterpVec(_prevOrbPos, i, o.Pos);
             if (_orbTrails.TryGetValue(i, out var trail) && trail.Count > 1 && _texSoftRadialGlow != null)
             {
-                for (int k = 1; k < trail.Count; k++)
+                // Catmull-Rom 3x-subdivided silky curved comet ribbon across all 3 themes (Base Phoenix-Gold, Frost-Dragon Aurora-Ice, Flame-Tiger Volcanic-Magma)!
+                int nPts = trail.Count;
+                for (int k = 1; k < nPts; k++)
                 {
-                    float ratio = (float)k / trail.Count;
-                    float szB = 7f + ratio * 12f;
-                    DrawVfxCentered(_texSoftRadialGlow, trail[k], szB, szB * 0.82f, false, new Color(trCol.R, trCol.G, trCol.B, ratio * 0.44f));
+                    Vector2 p1 = trail[k - 1];
+                    Vector2 p2 = (k == nPts - 1) ? p : trail[k];
+                    Vector2 p0 = (k >= 2) ? trail[k - 2] : p1;
+                    Vector2 p3 = (k + 1 < nPts) ? ((k + 1 == nPts - 1) ? p : trail[k + 1]) : p2;
+                    for (int sub = 0; sub < 3; sub++)
+                    {
+                        float tSub = (sub + 1) / 3f;
+                        float t2 = tSub * tSub;
+                        float t3 = t2 * tSub;
+                        Vector2 segPt = 0.5f * ((2f * p1) + (-p0 + p2) * tSub + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+                        float ratio = ((k - 1) + tSub) / nPts;
+                        float szB = 7.0f + ratio * 18.0f;
+                        Color segOuter, segInner;
+                        if (frostOrb)
+                        {
+                            segOuter = ratio < 0.45f
+                                ? new Color(0.14f, 0.48f, 0.96f, ratio * 0.34f)
+                                : new Color(0.24f, 0.84f, 1.0f, ratio * 0.34f);
+                            segInner = new Color(0.84f, 0.98f, 1.0f, ratio * 0.40f);
+                        }
+                        else if (tigerOrb)
+                        {
+                            segOuter = ratio < 0.45f
+                                ? new Color(0.72f, 0.08f, 0.14f, ratio * 0.38f)
+                                : new Color(1.0f, 0.30f + (ratio - 0.45f) * 0.38f, 0.06f, ratio * 0.36f);
+                            segInner = new Color(1.0f, 0.78f + ratio * 0.18f, 0.24f + ratio * 0.36f, ratio * 0.42f);
+                        }
+                        else
+                        {
+                            segOuter = ratio < 0.45f
+                                ? new Color(0.96f, 0.20f, 0.32f, ratio * 0.34f)
+                                : new Color(1.0f, 0.42f + (ratio - 0.45f) * 0.45f, 0.08f, ratio * 0.34f);
+                            segInner = new Color(1.0f, 0.84f + ratio * 0.14f, 0.36f + ratio * 0.42f, ratio * 0.40f);
+                        }
+                        DrawVfxCentered(_texSoftRadialGlow, segPt, szB, szB * 0.84f, false, segOuter);
+                        DrawVfxCentered(_texSoftRadialGlow, segPt, szB * 0.48f, szB * 0.44f, false, segInner);
+                    }
+                    if (k == nPts - 2 || k == nPts - 6)
+                    {
+                        float spRatio = (float)k / nPts;
+                        Vector2 sparkOff = new(MathF.Sin(_simRenderSec * 16f + i * 2.1f + k) * 4.5f, MathF.Cos(_simRenderSec * 14f + i * 1.7f + k) * 4.5f);
+                        Color spOuter = frostOrb ? new Color(0.45f, 0.92f, 1f, 0.80f * spRatio)
+                            : (tigerOrb ? new Color(1f, 0.48f, 0.12f, 0.82f * spRatio) : new Color(1f, 0.72f, 0.20f, 0.78f * spRatio));
+                        DrawFlashStar4(trail[k] + sparkOff, 4.4f * spRatio + 1.8f, 1.2f, spOuter, new Color(1f, 1f, 0.94f, 0.90f * spRatio), _simRenderSec * 6f + k);
+                    }
                 }
             }
-            Vector2 p = GetInterpVec(_prevOrbPos, i, o.Pos);
-            float pulse = 0.92f + 0.10f * MathF.Sin(_simRenderSec * 25f + i * 1.3f);
+
+            float emergeScale = (o.Phase == OrbPhase.Orbit && o.FlightTicks == 0)
+                ? Math.Clamp(1.08f - (o.OrbitTicksLeft / 16f) * 0.40f, 0.68f, 1.08f)
+                : 1.0f;
+            float pulse = (0.96f + 0.07f * MathF.Sin(_simRenderSec * 22f + i * 1.3f)) * emergeScale;
             float sc = pulse;
-            // Textured Star-Wheel orb: Frost-Dragon -> hand-painted frost wheel; Flame-Tiger -> blazing tiger flame wheel; Base -> star wheel!
             Vector2 vDir = new(o.Vel.X, o.Vel.Y);
-            if (o.Phase == OrbPhase.Homing && vDir.LengthSquared() > 0.5f && _texSoftRadialGlow != null)
-            {
-                Vector2 back = -vDir.Normalized();
-                for (int ti = 1; ti <= 3; ti++)
-                    DrawVfxCentered(_texSoftRadialGlow, p + back * (ti * 6.5f), (24f - ti * 4.5f) * sc, (18f - ti * 3f) * sc, false, new Color(trCol.R, trCol.G, trCol.B, 0.46f - ti * 0.11f));
-            }
+            float wheelRot = _simRenderSec * 14.5f + i * 0.785f;
+
             if (_texSoftRadialGlow != null)
             {
-                Color coreHalo = frostOrb ? new Color(0.38f, 0.88f, 1f, 0.44f) : (tigerOrb ? new Color(1f, 0.36f, 0.06f, 0.48f) : new Color(1f, 0.36f, 0.08f, 0.45f));
-                DrawVfxCentered(_texSoftRadialGlow, p, 36f * sc, 36f * sc, false, coreHalo);
+                float haloSz = (o.Phase == OrbPhase.Orbit ? 31f : 42f) * sc;
+                float haloA = o.Phase == OrbPhase.Orbit ? 0.30f : 0.44f;
+                Color coreHalo = frostOrb
+                    ? new Color(0.30f, 0.88f, 1.0f, haloA)
+                    : (tigerOrb ? new Color(1.0f, 0.30f, 0.06f, haloA) : new Color(1.0f, 0.48f, 0.10f, haloA));
+                DrawVfxCentered(_texSoftRadialGlow, p, haloSz, haloSz, false, coreHalo);
             }
-            if (frostOrb && _vfxFusionFrostWheel != null)
-                DrawVfxCentered(_vfxFusionFrostWheel, p, 30f * sc, 30f * sc, false, Colors.White, _simRenderSec * 14f + i);
-            else if (tigerOrb && _vfxPetTigerWheel != null)
-                DrawVfxCentered(_vfxPetTigerWheel, p, 36f * sc, 28f * sc, o.Vel.X < 0f, new Color(1f, 0.97f, 0.90f, 0.95f), _simRenderSec * 13f + i);
+
+            // Unified 3-Stage Phase-Morphing Star-Orb -> Streamlined Velocity-Aligned Comet across ALL THREE FORMS!
+            Texture2D? orbTex = frostOrb ? (_vfxMgDragonStarOrb ?? _vfxFusionFrostWheel)
+                : (tigerOrb ? (_vfxMgTigerStarOrb ?? _vfxMgTigerStarWheel) : (_vfxMgBaseStarFireball ?? _vfxStarWheel));
+            Texture2D? cometTex = frostOrb ? _vfxMgDragonStarComet
+                : (tigerOrb ? _vfxMgTigerStarComet : _vfxMgBaseStarComet);
+
+            if (orbTex != null)
+            {
+                bool inHomingComet = o.Phase == OrbPhase.Homing && vDir.LengthSquared() > 0.35f && cometTex != null;
+                float cometBlend = inHomingComet ? Math.Clamp(o.FlightTicks / 4f, 0.25f, 1.0f) : 0f;
+
+                if (cometBlend > 0.01f && cometTex != null)
+                {
+                    Vector2 fwd = vDir.Normalized();
+                    bool flipComet = fwd.X < 0f;
+                    float cometRot = flipComet ? MathF.Atan2(-fwd.Y, -fwd.X) : MathF.Atan2(fwd.Y, fwd.X);
+                    float baseW = frostOrb ? 65f : (tigerOrb ? 66f : 62f);
+                    float aspectH = frostOrb ? (111f / 300f) : (tigerOrb ? (125f / 300f) : (124f / 300f));
+                    float headPivotFrac = (frostOrb || tigerOrb) ? 0.34f : 0.38f;
+                    float cometW = (baseW + 3.5f * MathF.Sin(_simRenderSec * 26f + i)) * sc;
+                    float cometH = cometW * aspectH;
+                    Vector2 cometCenter = p - fwd * (cometW * headPivotFrac);
+                    Color cTint = frostOrb ? new Color(1.06f, 1.10f, 1.14f, 0.98f * cometBlend)
+                        : (tigerOrb ? new Color(1.10f, 1.04f, 1.0f, 0.98f * cometBlend) : new Color(1.10f, 1.05f, 1.0f, 0.98f * cometBlend));
+                    DrawVfxCentered(cometTex, cometCenter, cometW, cometH, flipComet, cTint, cometRot);
+                }
+
+                float orbAlpha = 1.0f - cometBlend * (frostOrb || tigerOrb ? 0.58f : 0.45f);
+                float orbSize = (28f - cometBlend * 6f) * sc;
+                // Keep Flame-Tiger's central Tiger-Totem rune upright with ferocious breathing sway instead of spinning upside-down!
+                float orbRot = tigerOrb ? (MathF.Sin(_simRenderSec * 12f + i) * 0.12f) : (wheelRot * 0.85f);
+                if (orbAlpha > 0.05f)
+                    DrawVfxCentered(orbTex, p, orbSize, orbSize, false, new Color(1.10f, 1.06f, 1.04f, orbAlpha), orbRot);
+
+                float sAng = _simRenderSec * 10.5f + i * 1.57f;
+                float sRad = (12.8f - cometBlend * 3.0f) * sc;
+                Vector2 spPos = p + new Vector2(MathF.Cos(sAng) * sRad, MathF.Sin(sAng) * sRad * 0.85f);
+                Color glOuter = frostOrb ? new Color(0.42f, 0.92f, 1f, 0.88f)
+                    : (tigerOrb ? new Color(1f, 0.44f, 0.12f, 0.88f) : new Color(1f, 0.80f, 0.24f, 0.86f));
+                DrawFlashStar4(spPos, 4.2f * sc, 1.15f * sc, glOuter, new Color(1f, 1f, 0.95f, 0.96f), -sAng);
+
+                if (!inHomingComet || cometBlend < 0.7f)
+                {
+                    float ignBoost = (o.Phase == OrbPhase.Orbit && o.FlightTicks == 0 && o.OrbitTicksLeft >= 12) ? 1.42f : 1.0f;
+                    DrawFlashStar4(p, 6.6f * sc * ignBoost, 1.75f * sc * ignBoost, glOuter, new Color(1f, 1f, 1f, 0.95f), -wheelRot * 0.55f);
+                }
+            }
             else if (_vfxStarWheel != null)
-                DrawVfxCentered(_vfxStarWheel, p, 26f * sc, 26f * sc, false, Colors.White, _simRenderSec * 14f + i);
+            {
+                DrawVfxCentered(_vfxStarWheel, p, 34f * sc, 34f * sc, false, new Color(1.06f, 1.04f, 1.08f, 0.98f), wheelRot);
+                DrawFlashStar4(p, 6.2f * sc, 1.6f * sc, new Color(trInner.R, trInner.G, trInner.B, 0.78f), new Color(1f, 1f, 1f, 0.92f), -wheelRot * 0.6f);
+            }
             else if (_texSoftRadialGlow != null)
                 DrawVfxCentered(_texSoftRadialGlow, p, 18f * sc, 18f * sc, false, new Color(1f, 0.92f, 0.55f, 0.96f));
         }
 
-        float spin = _simRenderSec * 3.2f;
+        float spin = _simRenderSec * 3.4f;
         foreach (var e in _world.Enemies)
         {
             if (e.Dead || !lockedIds.Contains(e.Id)) continue;
             Vector2 epLock = GetInterpVec(_prevEnemyPos, e.Id, e.Pos);
             Vector2 c = new(epLock.X + e.Width * 0.5f, epLock.Y + e.Height * 0.5f - 12f);
-            if (_vfxStarWheel != null)
-                DrawVfxCentered(_vfxStarWheel, c, 34f, 34f, false, new Color(1f, 0.90f, 0.42f, 0.52f), spin);
-            DrawFlashStar4(c, 8.5f, 2.4f, new Color("#f59e0b"), new Color("#fef9c3"), -spin);
+            Texture2D? retTex = activeLockTheme == 1 ? (_vfxFusionFrostWheel ?? _vfxStarWheel)
+                : (activeLockTheme == 2 ? (_vfxMgTigerStarWheel ?? _vfxStarWheel) : _vfxStarWheel);
+            Color retTint = activeLockTheme == 1 ? new Color(0.75f, 0.96f, 1f, 0.52f)
+                : (activeLockTheme == 2 ? new Color(1f, 0.68f, 0.34f, 0.52f) : new Color(1f, 0.90f, 0.56f, 0.52f));
+            Color starTint = activeLockTheme == 1 ? new Color("#38bdf8")
+                : (activeLockTheme == 2 ? new Color("#f97316") : new Color("#f59e0b"));
+            if (retTex != null)
+                DrawVfxCentered(retTex, c, 32f, 32f, false, retTint, spin);
+            DrawFlashStar4(c, 8.5f, 2.4f, starTint, new Color("#fef9c3"), -spin);
         }
     }
 
@@ -7306,21 +8770,7 @@ public partial class MainGame : Node2D
             Vector2 gCenter = new(m.X, MathF.Min(m.Y, SimulationWorld.GroundY - 2f));
             if (isEnemyMeteor)
             {
-                if (_texSoftRadialGlow != null)
-                    DrawVfxCentered(_texSoftRadialGlow, gCenter + new Vector2(0f, -4f), 164f, 28f, false, new Color(0.96f, 0.24f, 0.12f, 0.22f + prog * 0.30f));
-                if (_vfxPfxQuake != null)
-                {
-                    Color fCol = prog > 0.82f ? new Color(1.22f, 1.08f, 0.78f, 0.95f) : new Color(1.10f, 0.62f, 0.46f, 0.58f + prog * 0.34f);
-                    DrawPixelfxFrame(_vfxPfxQuake, 288, 104, 4, 2, 12, prog, gCenter, 0.66f, false, fCol, 0.50f, 0.95f);
-                }
-                if (_vfxPfxMeteor != null)
-                {
-                    // Continuous sky-to-ground diagonal descent using airborne comet frames 0..2 (never stalls on floor before impact!)
-                    float skyRem = 1f - prog;
-                    Vector2 cometAnchor = gCenter + new Vector2(skyRem * 46f, -skyRem * 148f);
-                    float cometLoop = (_simRenderSec * 9f + m.X * 0.01f) % 1f;
-                    DrawPixelfxFrame(_vfxPfxMeteor, 272, 232, 7, 0, 2, cometLoop, cometAnchor, 0.86f + prog * 0.12f, false, Colors.White, 0.55f, 0.86f);
-                }
+                DrawBossMeteorWarning(m, gCenter, prog);
             }
             else
             {
@@ -7528,7 +8978,7 @@ public partial class MainGame : Node2D
         }
     }
 
-    private void SpawnSkillParticles(string kind, Vector2 pos, float radius, int facing)
+    private void SpawnSkillParticles(string kind, Vector2 pos, float radius, int facing, string text = "")
     {
         if (kind == "hero_revive")
         {
@@ -7571,44 +9021,89 @@ public partial class MainGame : Node2D
             }
             return;
         }
+        bool isFrostTheme = text is "frost_dragon" or "frost" or "archer_frost_spiral";
+        bool isTigerTheme = text is "flame_tiger" or "tiger" or "archer_tiger_spiral";
+        if (kind == "archer_fist_smash")
+        {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fb923c") : new Color("#fde047"));
+            Color cB = isFrostTheme ? new Color("#e0f2fe") : (isTigerTheme ? new Color("#ef4444") : new Color("#d97706"));
+            for (int i = 0; i < 16; i++)
+            {
+                float side = (i % 2 == 0 ? 1f : -1f) * (float)GD.RandRange(1.8f, 7.6f) + facing * 1.4f;
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-24, 24), -4f), Vel = new Vector2(side, (float)GD.RandRange(-7.6f, -2.6f)), Gravity = 0.28f, Size = (float)GD.RandRange(2.4f, 4.8f), Color = i % 2 == 0 ? cA : cB, TicksLeft = 20, MaxTicks = 20 });
+            }
+            return;
+        }
+        if (kind == "archer_sky_volley")
+        {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fb923c") : new Color("#fde047"));
+            for (int i = 0; i < 11; i++)
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-16, 16), (float)GD.RandRange(-12, 8)), Vel = new Vector2((float)GD.RandRange(-2.2f, 2.2f), (float)GD.RandRange(-8.8f, -3.6f)), Gravity = 0.04f, Size = (float)GD.RandRange(2.2f, 4.0f), Color = i % 3 == 0 ? Colors.White : cA, TicksLeft = 18, MaxTicks = 18 });
+            return;
+        }
+        if (kind == "archer_rain_impact")
+        {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fb923c") : new Color("#fde047"));
+            for (int i = 0; i < 5; i++)
+                _particles.Add(new VfxParticle { Pos = new Vector2(pos.X + (float)GD.RandRange(-8, 8), MathF.Min(pos.Y, SimulationWorld.GroundY - 3f)), Vel = new Vector2((float)GD.RandRange(-3.2f, 3.2f), (float)GD.RandRange(-4.8f, -1.6f)), Gravity = 0.24f, Size = (float)GD.RandRange(1.8f, 3.4f), Color = i % 2 == 0 ? cA : Colors.White, TicksLeft = 14, MaxTicks = 14 });
+            return;
+        }
+        if (kind is "archer_feather_mirage" or "archer_vortex_spawn" or "archer_fourth_shot" or "archer_pierce_skill" or "archer_falcon_cast")
+        {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fb923c") : new Color("#6ee7b7"));
+            for (int i = 0; i < 10; i++)
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-18, 18), (float)GD.RandRange(-28, 6)), Vel = new Vector2((float)GD.RandRange(-3.6f, 3.6f), (float)GD.RandRange(-4.4f, -0.8f)), Gravity = 0.05f, Size = (float)GD.RandRange(2.2f, 4.2f), Color = i % 3 == 0 ? Colors.White : cA, TicksLeft = 18, MaxTicks = 18 });
+            return;
+        }
         if (kind == "heavy_slash")
         {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fb7185") : new Color("#fde047"));
+            Color cB = isFrostTheme ? new Color("#e0f2fe") : (isTigerTheme ? new Color("#fbbf24") : new Color("#fb923c"));
             for (int i = 0; i < 14; i++)
-                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-16, 16), (float)GD.RandRange(-24, 24)), Vel = new Vector2(facing * (float)GD.RandRange(3, 10), (float)GD.RandRange(-6, 3)), Gravity = 0.28f, Size = (float)GD.RandRange(2f, 4f), Color = i % 2 == 0 ? new Color("#fde047") : new Color("#fb923c"), TicksLeft = 22, MaxTicks = 22 });
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-16, 16), (float)GD.RandRange(-24, 24)), Vel = new Vector2(facing * (float)GD.RandRange(3, 10), (float)GD.RandRange(-6, 3)), Gravity = 0.28f, Size = (float)GD.RandRange(2f, 4f), Color = i % 2 == 0 ? cA : cB, TicksLeft = 22, MaxTicks = 22 });
         }
         else if (kind == "whirl_spark")
         {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fb7185") : new Color("#38bdf8"));
+            Color cB = isFrostTheme ? new Color("#e0f2fe") : (isTigerTheme ? new Color("#fbbf24") : new Color("#fef08a"));
             for (int i = 0; i < 6; i++)
-                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-radius * 0.7f, radius * 0.7f), (float)GD.RandRange(-26, 20)), Vel = new Vector2((float)GD.RandRange(-5, 5), (float)GD.RandRange(-4, -1)), Gravity = 0.08f, Size = (float)GD.RandRange(2.5f, 5f), Color = i % 2 == 0 ? new Color("#38bdf8") : new Color("#fef08a"), TicksLeft = 16, MaxTicks = 16 });
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-radius * 0.7f, radius * 0.7f), (float)GD.RandRange(-26, 20)), Vel = new Vector2((float)GD.RandRange(-5, 5), (float)GD.RandRange(-4, -1)), Gravity = 0.08f, Size = (float)GD.RandRange(2.5f, 5f), Color = i % 2 == 0 ? cA : cB, TicksLeft = 16, MaxTicks = 16 });
         }
         else if (kind == "thrust_spark")
         {
+            Color cA = isTigerTheme ? new Color("#fb923c") : new Color("#7dd3fc");
             for (int i = 0; i < 8; i++)
-                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-12, 24), (float)GD.RandRange(-16, 16)), Vel = new Vector2(-facing * (float)GD.RandRange(2, 7), (float)GD.RandRange(-2.5f, 2.5f)), Gravity = 0.04f, Size = (float)GD.RandRange(2.5f, 5f), Color = new Color("#7dd3fc"), TicksLeft = 16, MaxTicks = 16 });
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-12, 24), (float)GD.RandRange(-16, 16)), Vel = new Vector2(-facing * (float)GD.RandRange(2, 7), (float)GD.RandRange(-2.5f, 2.5f)), Gravity = 0.04f, Size = (float)GD.RandRange(2.5f, 5f), Color = cA, TicksLeft = 16, MaxTicks = 16 });
         }
         else if (kind == "earth_shatter")
         {
             for (int i = 0; i < 18; i++)
                 _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-130f, 130f), -4f), Vel = new Vector2((float)GD.RandRange(-2.5f, 2.5f), (float)GD.RandRange(-8.5f, -3.5f)), Gravity = 0.14f, Size = (float)GD.RandRange(2.0f, 3.8f), Color = i % 2 == 0 ? new Color("#fef08a") : Colors.White, TicksLeft = 26, MaxTicks = 26 });
         }
-        else if (kind == "earth_spike")
+        else if (kind is "sw_ult_impact" or "sw_ult_pillar" or "earth_spike" or "boss_earth_spike" or "boss_crag_impact")
         {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#f97316") : new Color("#fbbf24"));
+            Color cB = isFrostTheme ? new Color("#e0f2fe") : (isTigerTheme ? new Color("#fb7185") : new Color("#fef3c7"));
             for (int i = 0; i < 8; i++)
-                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-16, 16), -12f), Vel = new Vector2((float)GD.RandRange(-3.2f, 3.2f), (float)GD.RandRange(-7.5f, -2.5f)), Gravity = 0.30f, Size = (float)GD.RandRange(2f, 3.5f), Color = i % 2 == 0 ? new Color("#fbbf24") : new Color("#fef3c7"), TicksLeft = 20, MaxTicks = 20 });
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-16, 16), -12f), Vel = new Vector2((float)GD.RandRange(-3.2f, 3.2f), (float)GD.RandRange(-7.5f, -2.5f)), Gravity = 0.30f, Size = (float)GD.RandRange(2f, 3.5f), Color = i % 2 == 0 ? cA : cB, TicksLeft = 20, MaxTicks = 20 });
         }
         else if (kind == "fire_pillar")
         {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fbbf24") : new Color("#fde047"));
+            Color cB = isFrostTheme ? new Color("#e0f2fe") : (isTigerTheme ? new Color("#ef4444") : new Color("#fb7185"));
             for (int i = 0; i < 9; i++)
-                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-18, 18), (float)GD.RandRange(-105, -8)), Vel = new Vector2((float)GD.RandRange(-1.4f, 1.4f), (float)GD.RandRange(-6.2f, -2.2f)), Gravity = -0.04f, Size = (float)GD.RandRange(1.8f, 3.4f), Color = i % 2 == 0 ? new Color("#fde047") : new Color("#fb7185"), TicksLeft = 24, MaxTicks = 24 });
+                _particles.Add(new VfxParticle { Pos = pos + new Vector2((float)GD.RandRange(-18, 18), (float)GD.RandRange(-105, -8)), Vel = new Vector2((float)GD.RandRange(-1.4f, 1.4f), (float)GD.RandRange(-6.2f, -2.2f)), Gravity = -0.04f, Size = (float)GD.RandRange(1.8f, 3.4f), Color = i % 2 == 0 ? cA : cB, TicksLeft = 24, MaxTicks = 24 });
         }
         else if (kind is "blink" or "star_hit" or "star_summon")
         {
+            Color cA = isFrostTheme ? new Color("#7dd3fc") : (isTigerTheme ? new Color("#fbbf24") : new Color("#fef08a"));
+            Color cB = isFrostTheme ? new Color("#e0f2fe") : (isTigerTheme ? new Color("#ef4444") : new Color("#fb923c"));
             int cnt = kind == "blink" ? 7 : 9;
             for (int i = 0; i < cnt; i++)
             {
                 float a = i * MathF.Tau / cnt;
                 float spd = (float)GD.RandRange(1.8f, 4.5f);
-                _particles.Add(new VfxParticle { Pos = pos, Vel = new Vector2(MathF.Cos(a) * spd, MathF.Sin(a) * spd - (kind == "blink" ? 1.8f : 0f)), Gravity = 0.01f, Size = (float)GD.RandRange(2.0f, 3.6f), Color = i % 2 == 0 ? new Color("#fef08a") : new Color("#fb923c"), TicksLeft = 15, MaxTicks = 15 });
+                _particles.Add(new VfxParticle { Pos = pos, Vel = new Vector2(MathF.Cos(a) * spd, MathF.Sin(a) * spd - (kind == "blink" ? 1.8f : 0f)), Gravity = 0.01f, Size = (float)GD.RandRange(2.0f, 3.6f), Color = i % 2 == 0 ? cA : cB, TicksLeft = 15, MaxTicks = 15 });
             }
         }
     }
@@ -7671,6 +9166,10 @@ public partial class MainGame : Node2D
             float ease = EaseOutCubic(p);
             float alpha = p < 0.15f ? (p / 0.15f) : Math.Clamp(1f - ((p - 0.15f) / 0.85f), 0f, 1f);
 
+            if (TryDrawSwordsmanUltimateBurst(b, p, ease) || TryDrawBossImpactBurst(b, p, ease))
+            {
+                continue;
+            }
             if (b.Kind == "hit_spark")
             {
                 float pop = p < 0.25f ? (0.65f + (p / 0.25f) * 0.45f) : (1.10f - (p - 0.25f) * 0.45f);
@@ -7695,42 +9194,517 @@ public partial class MainGame : Node2D
                     "boss_boulder" => new Color(1.02f, 0.86f, 0.64f, 1f),
                     _ => new Color(1.08f, 0.92f, 0.76f, 1f)
                 };
+                bool isBossShotHit = !string.IsNullOrEmpty(b.Text) && b.Text.StartsWith("boss_");
+                float hitSc = isBossShotHit ? 0.88f : 0.56f;
                 Vector2 hitAnchor = new(b.Pos.X, MathF.Min(b.Pos.Y, SimulationWorld.GroundY - 2f));
+                if (isBossShotHit && _texSoftRadialGlow != null)
+                    DrawVfxCentered(_texSoftRadialGlow, hitAnchor, 86f * (0.75f + ease * 0.35f), 86f * (0.75f + ease * 0.35f), false, new Color(hitTint.R, hitTint.G, hitTint.B, fade * 0.38f));
                 if (_vfxPfxPoof != null)
-                    DrawPixelfxFrame(_vfxPfxPoof, 112, 92, 4, 3, 11, p, hitAnchor + new Vector2(0f, 4f), 0.56f, b.Facing < 0, new Color(hitTint.R, hitTint.G, hitTint.B, fade * 0.88f), 0.50f, 0.90f);
+                    DrawPixelfxFrame(_vfxPfxPoof, 112, 92, 4, 3, 11, p, hitAnchor + new Vector2(0f, 4f), hitSc, b.Facing < 0, new Color(hitTint.R, hitTint.G, hitTint.B, fade * 0.88f), 0.50f, 0.90f);
                 if (_vfxPfxHitSpark != null)
-                    DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, hitAnchor, 0.58f, b.Facing < 0, new Color(hitTint.R, hitTint.G, hitTint.B, fade * 0.94f), 0.32f, 0.65f);
+                    DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, hitAnchor, hitSc * 1.03f, b.Facing < 0, new Color(hitTint.R, hitTint.G, hitTint.B, fade * 0.94f), 0.32f, 0.65f);
+            }
+            else if (b.Kind == "archer_fist_smash")
+            {
+                // 神箭手奔跑重击：双手握拳高举狠砸地面（有弓无弓皆近战砸地击退），无回蓝无额外吸血！
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.05f);
+                float rise = p < 0.22f ? EaseOutBack(p / 0.22f) : 1f;
+                float surfY = _world.GetSurfaceYBelow(b.Pos.X, b.Pos.Y + 18f);
+                float groundY = MathF.Min(surfY, SimulationWorld.GroundY - 2f);
+                Vector2 gPos = new(b.Pos.X + b.Facing * (6f + ease * 10f), groundY);
+                bool isFrost = b.Text == "frost_dragon";
+                bool isTiger = b.Text == "flame_tiger";
+
+                Color shockCol = isFrost ? new Color(0.32f, 0.90f, 1f, 0.38f * fade)
+                    : (isTiger ? new Color(1f, 0.38f, 0.10f, 0.42f * fade) : new Color(1f, 0.80f, 0.26f, 0.36f * fade));
+                DrawPerspectiveEllipseFilled(gPos, (54f + ease * 46f), 11f + ease * 6f, shockCol);
+                if (isFrost && _vfxFusionRingIce != null)
+                    DrawVfxCentered(_vfxFusionRingIce, gPos + new Vector2(0f, -2f), 78f + ease * 58f, 20f + ease * 10f, b.Facing < 0, new Color(0.84f, 0.98f, 1.12f, 0.78f * fade));
+                else if (isTiger && _vfxFusionRingFire != null)
+                    DrawVfxCentered(_vfxFusionRingFire, gPos + new Vector2(0f, -2f), 82f + ease * 60f, 21f + ease * 10f, b.Facing < 0, new Color(1.18f, 0.66f, 0.38f, 0.80f * fade));
+                else if (_vfxDoubleJumpRipple != null)
+                    DrawVfxCentered(_vfxDoubleJumpRipple, gPos + new Vector2(0f, -1f), 72f + ease * 54f, 16f + ease * 9f, b.Facing < 0, new Color(1f, 0.90f, 0.52f, 0.76f * fade));
+
+                if (_vfxPfxGroundSlam != null)
+                    DrawPixelfxFrame(_vfxPfxGroundSlam, 288, 208, 5, 6, 24, p, gPos, 0.52f, b.Facing < 0,
+                        isFrost ? new Color(0.76f, 0.96f, 1.14f, 0.74f * fade) : (isTiger ? new Color(1.15f, 0.76f, 0.48f, 0.78f * fade) : new Color(1f, 0.95f, 0.82f, 0.72f * fade)), 0.50f, 0.90f);
+
+                if (_vfxArFistSmash != null)
+                {
+                    float fw = (100f + ease * 16f) * Math.Clamp(rise, 0.55f, 1.08f);
+                    float fh = fw * 0.85f;
+                    float dropY = p < 0.18f ? -(1f - p / 0.18f) * 18f : 0f;
+                    float peak = p < 0.15f ? 1.28f : 1.0f;
+                    Color fistTint = isFrost ? new Color(0.74f * peak, 0.96f * peak, 1.18f * peak, 0.96f * fade)
+                        : (isTiger ? new Color(1.18f * peak, 0.74f * peak, 0.44f * peak, 0.96f * fade) : new Color(1.05f * peak, 1.02f * peak, 0.96f * peak, 0.95f * fade));
+                    DrawSpriteAnchoredBottom(_vfxArFistSmash, gPos + new Vector2(0f, 1f + dropY), fw, fh, b.Facing < 0, fistTint);
+                }
+            }
+            else if (b.Kind == "arrow_dagger_stab")
+            {
+                // 神箭手无弓持箭近战（拿箭当匕首三段疾刺 / 1级无弓「执箭穿云刺」）
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.08f);
+                bool isSkill = b.Text == "pierce_skill" || b.Radius >= 80f;
+                bool isFin = isSkill || b.Text == "finisher";
+                bool isFrost = b.Text == "frost_dragon";
+                bool isTiger = b.Text == "flame_tiger";
+                Vector2 c = b.Pos + new Vector2(b.Facing * (8f + ease * (isSkill ? 28f : 16f)), -2f);
+                Color stCol = isFrost ? new Color(0.66f, 0.96f, 1f, 0.94f * fade)
+                    : (isTiger ? new Color(1f, 0.56f, 0.20f, 0.94f * fade) : new Color(0.56f, 0.98f, 0.76f, 0.92f * fade));
+                var spTex = isFrost ? (_vfxProjDragonWandSpear ?? _vfxThrust) : (isTiger ? (_vfxProjTigerWandFang ?? _vfxThrust) : (_vfxArSpiralArrow ?? _vfxThrust));
+                if (spTex != null)
+                {
+                    float w = (isSkill ? 104f : (isFin ? 80f : 64f)) + ease * 16f;
+                    float h = spTex == _vfxArSpiralArrow ? (w * 0.56f) : (isSkill ? 34f : (isFin ? 25f : 19f));
+                    if (spTex == _vfxArSpiralArrow)
+                        DrawVfxCentered(spTex, c, w, h, false, stCol, b.Facing < 0 ? MathF.PI : 0f);
+                    else
+                        DrawVfxCentered(spTex, c, w, h, b.Facing < 0, stCol);
+                }
+                if (isFin && _texSoftSlashArc != null)
+                    DrawVfxCentered(_texSoftSlashArc, c + new Vector2(b.Facing * 6f, 0f), 64f + ease * 14f, 52f + ease * 10f, b.Facing < 0, stCol);
+                if (_vfxPfxHitSpark != null)
+                    DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 16f, 0f), isSkill ? 0.86f : 0.64f, b.Facing < 0, stCol, 0.32f, 0.62f);
+            }
+            else if (b.Kind == "unarmed_strike")
+            {
+                // 三职业无武器专属徒手招式特效（剑士铁拳/盾击、法师奥术掌波、神箭手体术鞭腿）
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.10f);
+                string tag = b.Text ?? "";
+                bool isMagePalm = tag.StartsWith("mg_");
+                bool isArcherKick = tag == "ar_kick";
+                bool isShieldBash = tag == "sw_shield";
+                Color uCol = isMagePalm ? new Color(0.54f, 0.90f, 1f, 0.88f * fade)
+                    : (isArcherKick ? new Color(0.56f, 0.96f, 0.74f, 0.88f * fade)
+                    : (isShieldBash ? new Color(0.72f, 0.90f, 1f, 0.90f * fade) : new Color(1f, 0.88f, 0.56f, 0.88f * fade)));
+                Vector2 c = b.Pos + new Vector2(b.Facing * (6f + ease * 14f), -2f);
+                if (_texSoftRadialGlow != null)
+                    DrawVfxCentered(_texSoftRadialGlow, c, 54f + ease * 18f, 38f + ease * 12f, false, new Color(uCol.R, uCol.G, uCol.B, 0.38f * fade));
+                if (isArcherKick && _texSoftSlashArc != null)
+                    DrawVfxCentered(_texSoftSlashArc, c, 66f + ease * 16f, 52f + ease * 10f, b.Facing < 0, uCol, -b.Facing * 0.25f);
+                else if (_vfxPfxBluntHit != null)
+                    DrawPixelfxFrame(_vfxPfxBluntHit, 128, 128, 4, 0, 7, p, c, isShieldBash ? 0.72f : 0.58f, b.Facing < 0, uCol, 0.50f, 0.50f);
+                else if (_vfxPfxHitSpark != null)
+                    DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c, 0.66f, b.Facing < 0, uCol, 0.32f, 0.62f);
+            }
+            else if (b.Kind is "archer_shot_muzzle" or "archer_falcon_cast" or "archer_triple_muzzle" or "archer_fourth_shot" or "archer_pierce_skill")
+            {
+                float fade = 1f - p;
+                bool isPierceSkill = b.Kind == "archer_pierce_skill";
+                bool isFourth = b.Kind == "archer_fourth_shot" || isPierceSkill;
+                float pScale = isPierceSkill ? 1.28f : 1.0f;
+                bool isFrost = (b.Text ?? "").Contains("frost");
+                bool isTiger = (b.Text ?? "").Contains("tiger");
+                Color mCol = isFrost ? new Color(0.56f, 0.94f, 1f, 0.88f * fade)
+                    : (isTiger ? new Color(1f, 0.52f, 0.16f, 0.90f * fade) : new Color(0.56f, 0.98f, 0.76f, 0.86f * fade));
+                if (_texSoftRadialGlow != null)
+                    DrawVfxCentered(_texSoftRadialGlow, b.Pos, ((isFourth ? 58f : 42f) + ease * 22f) * pScale, ((isFourth ? 58f : 42f) + ease * 22f) * pScale, false, new Color(mCol.R, mCol.G, mCol.B, 0.38f * fade));
+                if (isFourth)
+                {
+                    if (_vfxDoubleJumpRipple != null)
+                    {
+                        DrawVfxCentered(_vfxDoubleJumpRipple, b.Pos + new Vector2(b.Facing * 2f, 0f), (20f + ease * 18f) * pScale, (48f + ease * 28f) * pScale, false, mCol, MathF.PI * 0.5f);
+                        DrawVfxCentered(_vfxDoubleJumpRipple, b.Pos + new Vector2(-b.Facing * 9f, 0f), (15f + ease * 12f) * pScale, (36f + ease * 18f) * pScale, false, new Color(mCol.R, mCol.G, mCol.B, 0.58f * fade), MathF.PI * 0.5f);
+                    }
+                    if (_vfxArSpiralArrow != null && p < 0.42f)
+                        DrawVfxCentered(_vfxArSpiralArrow, b.Pos + new Vector2(b.Facing * (12f + ease * 18f), 0f), 54f * pScale, 34f * pScale, false, new Color(mCol.R * 1.12f, mCol.G * 1.12f, mCol.B * 1.10f, (1f - p / 0.42f) * 0.65f), b.Facing < 0 ? MathF.PI : 0f);
+                }
+                else if (_vfxArRainArrow != null)
+                {
+                    float baseA = b.Facing < 0 ? MathF.PI : 0f;
+                    for (int k = -1; k <= 1; k++)
+                    {
+                        float a = baseA + k * (b.Facing < 0 ? -0.31f : 0.31f);
+                        Vector2 dv = new(MathF.Cos(a), MathF.Sin(a));
+                        DrawVfxCentered(_vfxArRainArrow, b.Pos + dv * (8f + ease * 15f), 28f, 11.7f, false, new Color(mCol.R, mCol.G, mCol.B, 0.72f * fade), a);
+                    }
+                }
+                DrawFlashStar4(b.Pos, (isFourth ? 19f : 14f) * fade + 4f, 3.6f * fade, mCol, Colors.White, p * 1.4f);
+            }
+            else if (b.Kind == "blink_streak")
+            {
+                // 幻羽瞬步/奥术闪现高速穿梭流光带（水平风羽流线，绝对零圆环！）
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.25f);
+                bool isFrost = b.Text == "frost_dragon";
+                bool isTiger = b.Text == "flame_tiger";
+                bool isArcherStreak = b.Text == "archer" || isFrost || isTiger;
+                Color sCol = isFrost ? new Color(0.56f, 0.94f, 1f, 0.48f * fade)
+                    : (isTiger ? new Color(1f, 0.50f, 0.16f, 0.52f * fade)
+                    : (isArcherStreak ? new Color(0.52f, 0.98f, 0.76f, 0.44f * fade) : new Color(0.54f, 0.88f, 1f, 0.40f * fade)));
+                float spanW = Math.Clamp(b.Radius, 70f, 240f);
+                if (_texSoftRadialGlow != null)
+                {
+                    DrawVfxCentered(_texSoftRadialGlow, b.Pos, spanW * 1.05f, 20f * fade + 4f, false, sCol);
+                    DrawVfxCentered(_texSoftRadialGlow, b.Pos + new Vector2(0f, -7f), spanW * 0.76f, 8f * fade + 2f, false, new Color(1f, 1f, 1f, 0.42f * fade));
+                }
+                var fTex = isFrost ? _vfxFusionFeatherIceFront : _vfxFusionFeatherGoldFront;
+                if (isArcherStreak && fTex != null)
+                {
+                    for (int fi = -1; fi <= 1; fi++)
+                        DrawVfxCentered(fTex, b.Pos + new Vector2(fi * spanW * 0.26f, fi * 4f - ease * 6f), 34f, 22f, b.Facing < 0, new Color(sCol.R * 1.15f, sCol.G * 1.15f, sCol.B * 1.15f, 0.56f * fade));
+                }
+            }
+            else if (b.Kind == "archer_feather_mirage")
+            {
+                // 幻羽瞬步原地风羽残影：自动匹配化铠形态或穿戴配色身姿 + 飘散羽芒（绝对零圆环！）
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.15f);
+                string mirTxt = b.Text ?? "";
+                bool isFrost = mirTxt.StartsWith("frost_dragon", StringComparison.Ordinal);
+                bool isTiger = mirTxt.StartsWith("flame_tiger", StringComparison.Ordinal);
+                int evoIdx = mirTxt.EndsWith("_f3", StringComparison.Ordinal) ? 0 : 1;
+                Color mirTint = isFrost ? new Color(0.66f, 0.96f, 1.14f, 0.64f * fade)
+                    : (isTiger ? new Color(1.14f, 0.60f, 0.28f, 0.66f * fade) : new Color(0.64f, 1.0f, 0.82f, 0.62f * fade));
+                Vector2 foot = new(b.Pos.X, b.Pos.Y);
+                DrawPerspectiveEllipseFilled(new Vector2(foot.X, MathF.Min(foot.Y, SimulationWorld.GroundY - 2f)), 24f + ease * 18f, 6.5f, new Color(mirTint.R, mirTint.G, mirTint.B, 0.34f * fade));
+                Texture2D? arSh = isFrost ? (_sheetFusionArDragon[evoIdx] ?? _sheetFusionArDragon[0] ?? _sheetArcher)
+                    : (isTiger ? (_sheetFusionArTiger[evoIdx] ?? _sheetFusionArTiger[0] ?? _sheetArcher) : (_sheetArcher ?? _sheetSwordsman));
+                int mirTotalFrames = (isFrost || isTiger) && arSh != _sheetArcher ? 6 : 5;
+                if (arSh != null)
+                    DrawSpriteFrameAnchoredBottom(arSh, 3, mirTotalFrames, foot + new Vector2(-b.Facing * ease * 6f, -ease * 4f), 63f, 63f, b.Facing < 0, mirTint);
+                var fTex = isFrost ? _vfxFusionFeatherIceFront : (_vfxFusionFeatherGoldFront ?? _vfxPotWindPuff1);
+                if (fTex != null)
+                    DrawVfxCentered(fTex, foot + new Vector2(0f, -32f - ease * 10f), 68f + ease * 24f, 46f + ease * 14f, b.Facing < 0, new Color(mirTint.R, mirTint.G, mirTint.B, 0.60f * fade));
+            }
+            else if (b.Kind is "archer_sky_volley" or "archer_vortex_spawn" or "archer_rain_impact")
+            {
+                float fade = 1f - p;
+                bool isFrost = b.Text == "frost_dragon";
+                bool isTiger = b.Text == "flame_tiger";
+                Color vCol = isFrost ? new Color(0.54f, 0.94f, 1f, 0.88f * fade)
+                    : (isTiger ? new Color(1f, 0.52f, 0.16f, 0.90f * fade)
+                    : (b.Kind == "archer_vortex_spawn" ? new Color(0.48f, 0.98f, 0.74f, 0.86f * fade) : new Color(1f, 0.88f, 0.38f, 0.88f * fade)));
+                if (b.Kind == "archer_sky_volley")
+                {
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, b.Pos + new Vector2(0f, -18f), 74f + ease * 36f, 96f + ease * 42f, false, new Color(vCol.R, vCol.G, vCol.B, 0.38f * fade));
+                    if (_vfxArRainArrow != null)
+                    {
+                        for (int k = -1; k <= 1; k++)
+                            DrawVfxCentered(_vfxArRainArrow, b.Pos + new Vector2(k * 9f, -18f - ease * 38f), 46f, 19.2f, false, vCol, -MathF.PI * 0.5f + k * 0.14f);
+                    }
+                    DrawFlashStar4(b.Pos + new Vector2(0f, -10f), 22f * fade + 6f, 4.5f * fade, vCol, Colors.White, p * 1.1f);
+                }
+                else if (b.Kind == "archer_rain_impact")
+                {
+                    Vector2 gPos = new(b.Pos.X, MathF.Min(b.Pos.Y, SimulationWorld.GroundY - 2f));
+                    DrawPerspectiveEllipseFilled(gPos, 20f + ease * 18f, 5.2f + ease * 4.5f, new Color(vCol.R, vCol.G, vCol.B, 0.44f * fade));
+                    var puff = isFrost ? (_vfxFusionPuffIce1 ?? _vfxPotWindPuff1) : (isTiger ? (_vfxFusionPuffFire2 ?? _vfxPotWindPuff1) : _vfxPotWindPuff1);
+                    if (puff != null)
+                        DrawVfxCentered(puff, gPos + new Vector2(0f, -7f - ease * 5f), 28f + ease * 16f, 18f + ease * 10f, b.Facing < 0, new Color(vCol.R, vCol.G, vCol.B, 0.56f * fade));
+                    if (_vfxArRainArrow != null && p < 0.65f)
+                        DrawVfxCentered(_vfxArRainArrow, gPos + new Vector2(-b.Facing * 2f, -11f), 26f, 11f, false, new Color(vCol.R, vCol.G, vCol.B, (1f - p / 0.65f) * 0.72f), b.Facing >= 0 ? 1.28f : 1.86f);
+                    DrawFlashStar4(gPos + new Vector2(0f, -4f), 12f * fade + 3f, 2.6f * fade, vCol, Colors.White, p * 1.8f);
+                }
+                else
+                {
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, b.Pos, 64f + ease * 34f, 64f + ease * 34f, false, new Color(vCol.R, vCol.G, vCol.B, 0.34f * fade));
+                    DrawFlashStar4(b.Pos, 16f * fade + 4f, 3.5f * fade, vCol, Colors.White, p * 1.5f);
+                }
             }
             else if (b.Kind == "run_attack")
             {
-                // Authentic 2011 Flash 跑攻冲刺风刃光效 (compact translucent spiral wind-blade burst)
+                // Distinct 2011 Flash 跑攻近战特效:
+                // - Base: Swordsman lunge cleave / Mage Wand bash / Staff wide sweep / Scythe reaping cleave
+                // - Frost-Dragon Fusion (*_frost): Bespoke Glacier-Dragon Charge (冰龙破冰冲锋 + 碎冰晶爆 + 寒霜冰斩)
+                // - Flame-Tiger Fusion (*_tiger): Bespoke Flame-Tiger Blazing Pounce (华虎烈焰猛扑 + 三爪炎裂 + 灼焰气浪)
                 float groundY = SimulationWorld.GroundY - 2f;
-                Vector2 c = new Vector2(b.Pos.X + b.Facing * (15f + ease * 20f), MathF.Min(b.Pos.Y, groundY - 22f));
-                float fade = 1f - p;
-                if (_vfxThrust != null)
-                    DrawVfxCentered(_vfxThrust, c, 76f + ease * 18f, 30f * (0.85f + fade * 0.22f), b.Facing < 0, new Color(1f, 0.96f, 0.80f, fade * 0.80f));
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.08f);
+                string tag = b.Text ?? "";
+                bool isWandRun = tag.StartsWith("mg_wand");
+                bool isStaffRun = tag.StartsWith("mg_staff");
+                bool isScytheRun = tag.StartsWith("mg_scythe");
+                bool isFrostRun = tag.EndsWith("_frost");
+                bool isTigerRun = tag.EndsWith("_tiger");
+                Color primaryTint = isFrostRun
+                    ? new Color(0.68f, 0.96f, 1.0f, 1f)
+                    : (isTigerRun ? new Color(1.0f, 0.56f, 0.18f, 1f)
+                    : (isScytheRun ? new Color(0.92f, 0.45f, 1.0f, 1f)
+                    : (isStaffRun ? new Color(0.45f, 0.84f, 1.0f, 1f)
+                    : (isWandRun ? new Color(0.62f, 0.92f, 1.0f, 1f)
+                    : new Color(1.0f, 0.92f, 0.62f, 1f)))));
+                Color dustTint = isFrostRun
+                    ? new Color(0.76f, 0.96f, 1.0f, fade * 0.82f)
+                    : (isTigerRun ? new Color(1.0f, 0.64f, 0.28f, fade * 0.84f)
+                    : (isScytheRun ? new Color(0.86f, 0.68f, 0.96f, fade * 0.68f)
+                    : new Color(0.95f, 0.90f, 0.78f, fade * 0.68f)));
+
+                // 1) Ground-plane boot skid dust & flattened shock ripple behind the lunge (2.5D ground plane, zero torso rings)
+                Vector2 heelPos = new Vector2(b.Pos.X - b.Facing * (24f + ease * 16f), groundY - 2f);
+                if (_vfxDoubleJumpRipple != null)
+                    DrawVfxCentered(_vfxDoubleJumpRipple, heelPos, (isFrostRun || isTigerRun ? 54f : 40f) + ease * 42f, 11f + ease * 9f, false, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * (isFrostRun || isTigerRun ? 0.78f : 0.56f)));
+                if (_vfxPfxPoof != null)
+                    DrawPixelfxFrame(_vfxPfxPoof, 112, 92, 4, 2, 10, p, heelPos + new Vector2(0f, 3f), (isFrostRun || isTigerRun) ? 0.64f : 0.54f, b.Facing > 0, dustTint, 0.50f, 0.90f);
+
+                // 2) Forward melee strike VFX
+                Vector2 c = new Vector2(b.Pos.X + b.Facing * (16f + ease * (isWandRun ? 22f : 30f)), MathF.Min(b.Pos.Y, groundY - 22f));
+                if (isFrostRun)
+                {
+                    // 冰龙合体专属跑攻：冰龙破冰冲锋（龙头冰枪突进 + 冰晶新月斩 + 碎冰结晶迸溅）
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c + new Vector2(b.Facing * 8f, -2f), 124f + ease * 28f, 54f + ease * 14f, false, new Color(0.28f, 0.88f, 1.0f, fade * 0.46f));
+                    if (_vfxSwDragonThrust != null)
+                        DrawVfxCentered(_vfxSwDragonThrust, c + new Vector2(b.Facing * 10f, -1f), (isWandRun ? 114f : 144f) + ease * 28f, (isWandRun ? 40f : 50f) * (0.90f + fade * 0.16f), b.Facing < 0, new Color(1.06f, 1.04f, 1.0f, fade * 0.96f));
+                    var frostSlash = _vfxFusionFrostSlash ?? _texSoftSlashArc;
+                    if (frostSlash != null)
+                        DrawVfxCentered(frostSlash, c + new Vector2(b.Facing * 14f, -3f), (isWandRun ? 88f : 112f) + ease * 20f, (isWandRun ? 76f : 94f) + ease * 14f, b.Facing < 0, new Color(0.84f, 0.98f, 1f, fade * 0.92f));
+                    if (_vfxPfxIceCrystal != null)
+                        DrawPixelfxFrame(_vfxPfxIceCrystal, 96, 100, 6, 0, 18, p, c + new Vector2(b.Facing * 24f, 4f), 0.72f, b.Facing < 0, new Color(0.86f, 0.98f, 1f, fade * 0.92f), 0.50f, 0.72f);
+                    if (_vfxPfxHitSpark != null)
+                        DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 26f, -2f), 0.86f, b.Facing < 0, new Color(0.82f, 0.98f, 1f, fade * 0.96f), 0.32f, 0.62f);
+                }
+                else if (isTigerRun)
+                {
+                    // 华虎合体专属跑攻：华虎烈焰猛扑（烈焰虎头冲锋 + 三道赤金炎爪撕裂 + 灼焰火花爆发）
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c + new Vector2(b.Facing * 8f, -2f), 126f + ease * 28f, 56f + ease * 14f, false, new Color(1.0f, 0.34f, 0.08f, fade * 0.48f));
+                    if (_vfxSwTigerThrust != null)
+                        DrawVfxCentered(_vfxSwTigerThrust, c + new Vector2(b.Facing * 10f, -1f), (isWandRun ? 116f : 146f) + ease * 28f, (isWandRun ? 39f : 49f) * (0.90f + fade * 0.16f), b.Facing < 0, new Color(1.08f, 1.02f, 1.0f, fade * 0.96f));
+                    if (_vfxPetTigerClaw != null)
+                        DrawVfxCentered(_vfxPetTigerClaw, c + new Vector2(b.Facing * 16f, -4f), (isWandRun ? 86f : 108f) + ease * 22f, (isWandRun ? 70f : 86f) + ease * 16f, b.Facing < 0, new Color(1.0f, 0.94f, 0.82f, fade * 0.96f));
+                    else if (_texSoftSlashArc != null)
+                        DrawVfxCentered(_texSoftSlashArc, c + new Vector2(b.Facing * 14f, -3f), 108f + ease * 22f, 76f + ease * 14f, b.Facing < 0, new Color(1.0f, 0.56f, 0.16f, fade * 0.92f));
+                    if (_vfxPfxHitSpark != null)
+                        DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 26f, -2f), 0.90f, b.Facing < 0, new Color(1.0f, 0.92f, 0.72f, fade * 0.96f), 0.32f, 0.62f);
+                }
+                else if (isWandRun)
+                {
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c + new Vector2(b.Facing * 8f, -2f), 68f + ease * 20f, 44f + ease * 12f, false, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.42f));
+                    if (_texSoftSlashArc != null)
+                        DrawVfxCentered(_texSoftSlashArc, c + new Vector2(b.Facing * 6f, -3f), 78f + ease * 18f, 60f + ease * 12f, b.Facing < 0, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.92f), b.Facing * 0.24f);
+                    if (_vfxPfxHitSpark != null)
+                        DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 18f, -2f), 0.78f, b.Facing < 0, new Color(0.92f, 0.98f, 1f, fade * 0.96f), 0.32f, 0.62f);
+                }
+                else if (isStaffRun)
+                {
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c, 108f + ease * 26f, 46f + ease * 12f, false, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.38f));
+                    if (_vfxThrust != null)
+                        DrawVfxCentered(_vfxThrust, c, 114f + ease * 26f, 36f * (0.88f + fade * 0.20f), b.Facing < 0, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.90f));
+                    if (_texSoftSlashArc != null)
+                        DrawVfxCentered(_texSoftSlashArc, c + new Vector2(b.Facing * 10f, -2f), 112f + ease * 24f, 76f + ease * 14f, b.Facing < 0, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.90f), b.Facing * 0.12f);
+                    if (_vfxPfxHitSpark != null)
+                        DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 24f, 0f), 0.84f, b.Facing < 0, new Color(0.90f, 0.98f, 1f, fade * 0.95f), 0.32f, 0.62f);
+                }
+                else if (isScytheRun)
+                {
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c, 104f + ease * 24f, 44f + ease * 12f, false, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.40f));
+                    if (_texSoftSlashArc != null)
+                        DrawVfxCentered(_texSoftSlashArc, c + new Vector2(b.Facing * 8f, -4f), 116f + ease * 24f, 74f + ease * 16f, b.Facing < 0, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.96f), -b.Facing * 0.22f);
+                    if (_vfxThrust != null)
+                        DrawVfxCentered(_vfxThrust, c + new Vector2(b.Facing * 6f, 2f), 104f + ease * 22f, 28f * (0.86f + fade * 0.20f), b.Facing < 0, new Color(1f, 0.86f, 1f, fade * 0.84f));
+                    if (_vfxPfxHitSpark != null)
+                        DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 22f, -3f), 0.82f, b.Facing < 0, new Color(1f, 0.88f, 1f, fade * 0.95f), 0.32f, 0.62f);
+                }
+                else
+                {
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c, 96f + ease * 24f, 36f + ease * 10f, false, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.34f));
+                    if (_vfxThrust != null)
+                        DrawVfxCentered(_vfxThrust, c, 118f + ease * 26f, 38f * (0.88f + fade * 0.20f), b.Facing < 0, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.92f));
+                    if (_texSoftSlashArc != null)
+                        DrawVfxCentered(_texSoftSlashArc, c + new Vector2(b.Facing * 10f, -2f), 94f + ease * 22f, 66f + ease * 12f, b.Facing < 0, new Color(primaryTint.R, primaryTint.G, primaryTint.B, fade * 0.86f), b.Facing * 0.14f);
+                    if (_vfxPfxHitSpark != null)
+                        DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 18f, 0f), 0.78f, b.Facing < 0, new Color(1f, 0.98f, 0.90f, fade * 0.92f), 0.32f, 0.62f);
+                }
             }
             else if (b.Kind == "fusion_frost_slash")
             {
-                float rScale = b.Radius > 1f ? Math.Clamp(b.Radius / 58f, 0.86f, 1.24f) : 1.05f;
-                Vector2 c = b.Pos + new Vector2(b.Facing * (8f + ease * 11f), -2f);
-                float szW = (76f + ease * 16f) * rScale;
-                float szH = szW * 0.87f;
+                string wTag = b.Text ?? "";
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.10f);
+                float groundY = SimulationWorld.GroundY - 2f;
                 var slashTex = _vfxFusionFrostSlash ?? _texSoftSlashArc;
-                if (slashTex != null)
+                if (wTag.StartsWith("dagger"))
                 {
-                    DrawVfxCentered(slashTex, c, szW, szH, b.Facing < 0, new Color(0.84f, 0.97f, 1f, alpha * 0.94f));
+                    bool fin = wTag.EndsWith("_finisher");
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (10f + ease * (fin ? 22f : 15f)), -2f);
+                    var spTex = _vfxProjDragonWandSpear ?? _vfxThrust;
+                    if (spTex != null)
+                        DrawVfxCentered(spTex, c, (fin ? 92f : 74f) + ease * 18f, fin ? 30f : 22f, b.Facing < 0, new Color(0.88f, 0.98f, 1f, fade * 0.95f));
+                    if (fin && slashTex != null)
+                        DrawVfxCentered(slashTex, c + new Vector2(b.Facing * 8f, 0f), 64f + ease * 14f, 56f + ease * 12f, b.Facing < 0, new Color(0.84f, 0.98f, 1f, fade * 0.88f));
+                    if (_vfxPfxHitSpark != null)
+                        DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 18f, 0f), fin ? 0.76f : 0.58f, b.Facing < 0, new Color(0.82f, 0.98f, 1f, fade * 0.95f), 0.32f, 0.62f);
+                }
+                else if (wTag.StartsWith("dual_"))
+                {
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (10f + ease * 14f), -2f);
+                    if (wTag == "dual_finisher")
+                    {
+                        if (slashTex != null)
+                        {
+                            DrawVfxCentered(slashTex, c, 94f + ease * 18f, 76f + ease * 14f, b.Facing < 0, new Color(0.86f, 0.98f, 1f, fade * 0.95f), b.Facing * 0.34f);
+                            DrawVfxCentered(slashTex, c + new Vector2(b.Facing * 4f, 2f), 94f + ease * 18f, 76f + ease * 14f, b.Facing < 0, new Color(0.72f, 0.95f, 1f, fade * 0.92f), -b.Facing * 0.34f);
+                        }
+                        if (_vfxPfxIceCrystal != null)
+                            DrawPixelfxFrame(_vfxPfxIceCrystal, 96, 100, 6, 0, 18, p, c + new Vector2(b.Facing * 14f, 2f), 0.68f, b.Facing < 0, new Color(0.88f, 0.98f, 1f, fade * 0.90f), 0.50f, 0.68f);
+                    }
+                    else if (slashTex != null)
+                    {
+                        float tiltAng = (wTag == "dual_a" ? 0.30f : -0.28f) * b.Facing;
+                        DrawVfxCentered(slashTex, c, 78f + ease * 16f, 58f + ease * 12f, b.Facing < 0, new Color(0.84f, 0.97f, 1f, fade * 0.94f), tiltAng);
+                    }
+                }
+                else if (wTag.StartsWith("gs"))
+                {
+                    bool fin = wTag == "gs_finisher";
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (12f + ease * 18f), -4f);
+                    float szW = (fin ? 122f : 102f) + ease * 24f;
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c, szW * 1.05f, szW * 0.72f, false, new Color(0.32f, 0.88f, 1f, fade * 0.38f));
+                    if (slashTex != null)
+                        DrawVfxCentered(slashTex, c, szW, szW * 0.86f, b.Facing < 0, new Color(0.88f, 0.98f, 1f, fade * 0.96f));
+                    if (fin)
+                    {
+                        Vector2 gPos = new(c.X + b.Facing * 12f, groundY - 2f);
+                        if (_vfxDoubleJumpRipple != null)
+                            DrawVfxCentered(_vfxDoubleJumpRipple, gPos, 66f + ease * 48f, 14f + ease * 10f, false, new Color(0.68f, 0.96f, 1f, fade * 0.78f));
+                        if (_vfxPfxIceCrystal != null)
+                            DrawPixelfxFrame(_vfxPfxIceCrystal, 96, 100, 6, 0, 20, p, gPos + new Vector2(0f, -8f), 0.84f, b.Facing < 0, new Color(0.90f, 0.98f, 1f, fade * 0.94f), 0.50f, 0.75f);
+                    }
+                }
+                else if (wTag.StartsWith("axe"))
+                {
+                    bool fin = wTag == "axe_finisher";
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (12f + ease * 16f), -3f);
+                    var waveTex = _vfxProjDragonScytheWave ?? slashTex;
+                    float szW = (fin ? 114f : 96f) + ease * 22f;
+                    if (waveTex != null)
+                    {
+                        DrawVfxCentered(waveTex, c, szW, szW * 0.96f, b.Facing < 0, new Color(0.88f, 0.98f, 1f, fade * 0.96f), b.Facing * 0.14f);
+                        if (fin && slashTex != null)
+                            DrawVfxCentered(slashTex, c + new Vector2(-b.Facing * 10f, 2f), szW * 0.86f, szW * 0.78f, b.Facing < 0, new Color(0.68f, 0.94f, 1f, fade * 0.74f), b.Facing * 0.22f);
+                    }
+                    if (fin && _vfxDoubleJumpRipple != null)
+                        DrawVfxCentered(_vfxDoubleJumpRipple, new Vector2(c.X + b.Facing * 14f, groundY - 2f), 72f + ease * 52f, 15f + ease * 10f, false, new Color(0.72f, 0.96f, 1f, fade * 0.82f));
+                }
+                else
+                {
+                    bool fin = wTag == "sword_finisher";
+                    float rScale = b.Radius > 1f ? Math.Clamp(b.Radius / 58f, 0.86f, 1.24f) : 1.05f;
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (8f + ease * (fin ? 16f : 11f)), -2f);
+                    float szW = ((fin ? 88f : 76f) + ease * 18f) * rScale;
+                    if (slashTex != null)
+                        DrawVfxCentered(slashTex, c, szW, szW * 0.87f, b.Facing < 0, new Color(0.84f, 0.97f, 1f, alpha * 0.94f));
+                    if (fin && _vfxProjDragonWandSpear != null)
+                        DrawVfxCentered(_vfxProjDragonWandSpear, c + new Vector2(b.Facing * 10f, 0f), 68f + ease * 16f, 22f, b.Facing < 0, new Color(0.90f, 0.98f, 1f, fade * 0.86f));
                 }
             }
             else if (b.Kind == "fusion_tiger_slash")
             {
-                float rScale = b.Radius > 1f ? Math.Clamp(b.Radius / 56f, 0.86f, 1.22f) : 1.02f;
-                Vector2 c = b.Pos + new Vector2(b.Facing * (8f + ease * 10f), -2f);
-                float sz = (66f + ease * 14f) * rScale;
-                if (_texSoftSlashArc != null)
-                    DrawVfxCentered(_texSoftSlashArc, c, sz * 1.05f, sz * 0.92f, b.Facing < 0, new Color(1f, 0.52f, 0.14f, alpha * 0.52f));
-                if (_vfxPetTigerClaw != null)
-                    DrawVfxCentered(_vfxPetTigerClaw, c + new Vector2(b.Facing * 3f, 0f), sz * 0.92f, sz * 0.78f, b.Facing < 0, new Color(1f, 0.96f, 0.86f, alpha * 0.92f));
+                string wTag = b.Text ?? "";
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.10f);
+                float groundY = SimulationWorld.GroundY - 2f;
+                if (wTag.StartsWith("dagger"))
+                {
+                    bool fin = wTag.EndsWith("_finisher");
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (10f + ease * (fin ? 22f : 15f)), -2f);
+                    var fgTex = _vfxProjTigerWandFang ?? _vfxThrust;
+                    if (fgTex != null)
+                        DrawVfxCentered(fgTex, c, (fin ? 90f : 72f) + ease * 18f, fin ? 34f : 26f, b.Facing < 0, new Color(1.06f, 0.98f, 0.90f, fade * 0.95f));
+                    if (fin && _vfxPetTigerClaw != null)
+                        DrawVfxCentered(_vfxPetTigerClaw, c + new Vector2(b.Facing * 8f, 0f), 64f + ease * 14f, 54f + ease * 12f, b.Facing < 0, new Color(1f, 0.94f, 0.84f, fade * 0.90f));
+                }
+                else if (wTag.StartsWith("dual_"))
+                {
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (10f + ease * 14f), -2f);
+                    if (wTag == "dual_finisher")
+                    {
+                        if (_vfxPetTigerClaw != null)
+                        {
+                            DrawVfxCentered(_vfxPetTigerClaw, c, 90f + ease * 18f, 74f + ease * 14f, b.Facing < 0, new Color(1f, 0.96f, 0.86f, fade * 0.96f), b.Facing * 0.32f);
+                            DrawVfxCentered(_vfxPetTigerClaw, c + new Vector2(b.Facing * 4f, 2f), 90f + ease * 18f, 74f + ease * 14f, b.Facing < 0, new Color(1f, 0.78f, 0.52f, fade * 0.92f), -b.Facing * 0.32f);
+                        }
+                        if (_vfxPfxHitSpark != null)
+                            DrawPixelfxFrame(_vfxPfxHitSpark, 136, 80, 2, 0, 4, p, c + new Vector2(b.Facing * 14f, 0f), 0.82f, b.Facing < 0, new Color(1f, 0.92f, 0.72f, fade * 0.95f), 0.32f, 0.62f);
+                    }
+                    else if (_vfxPetTigerClaw != null)
+                    {
+                        float tiltAng = (wTag == "dual_a" ? 0.28f : -0.26f) * b.Facing;
+                        DrawVfxCentered(_vfxPetTigerClaw, c, 74f + ease * 16f, 60f + ease * 12f, b.Facing < 0, new Color(1f, 0.95f, 0.85f, fade * 0.94f), tiltAng);
+                    }
+                }
+                else if (wTag.StartsWith("gs"))
+                {
+                    bool fin = wTag == "gs_finisher";
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (12f + ease * 18f), -4f);
+                    float sz = (fin ? 118f : 98f) + ease * 24f;
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, c, sz * 1.08f, sz * 0.74f, false, new Color(1f, 0.38f, 0.08f, fade * 0.42f));
+                    if (_vfxProjTigerScytheWave != null)
+                        DrawVfxCentered(_vfxProjTigerScytheWave, c, sz * 0.95f, sz * 0.96f, b.Facing < 0, new Color(1.06f, 1.0f, 0.92f, fade * 0.96f));
+                    else if (_texSoftSlashArc != null)
+                        DrawVfxCentered(_texSoftSlashArc, c, sz * 1.05f, sz * 0.92f, b.Facing < 0, new Color(1f, 0.52f, 0.14f, fade * 0.86f));
+                    if (_vfxPetTigerClaw != null)
+                        DrawVfxCentered(_vfxPetTigerClaw, c + new Vector2(b.Facing * 6f, 0f), sz * 0.86f, sz * 0.74f, b.Facing < 0, new Color(1f, 0.96f, 0.86f, fade * 0.92f));
+                    if (fin && _vfxDoubleJumpRipple != null)
+                        DrawVfxCentered(_vfxDoubleJumpRipple, new Vector2(c.X + b.Facing * 14f, groundY - 2f), 68f + ease * 50f, 14f + ease * 10f, false, new Color(1f, 0.56f, 0.16f, fade * 0.82f));
+                }
+                else if (wTag.StartsWith("axe"))
+                {
+                    bool fin = wTag == "axe_finisher";
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (12f + ease * 16f), -3f);
+                    float sz = (fin ? 114f : 96f) + ease * 22f;
+                    var waveTex = _vfxProjTigerScytheWave ?? _texSoftSlashArc;
+                    if (waveTex != null)
+                    {
+                        DrawVfxCentered(waveTex, c, sz, sz * 0.98f, b.Facing < 0, new Color(1.06f, 1.0f, 0.90f, fade * 0.96f), b.Facing * 0.14f);
+                        if (fin)
+                            DrawVfxCentered(waveTex, c + new Vector2(-b.Facing * 10f, 2f), sz * 0.84f, sz * 0.82f, b.Facing < 0, new Color(1f, 0.62f, 0.22f, fade * 0.76f), b.Facing * 0.24f);
+                    }
+                    if (fin && _vfxDoubleJumpRipple != null)
+                        DrawVfxCentered(_vfxDoubleJumpRipple, new Vector2(c.X + b.Facing * 14f, groundY - 2f), 74f + ease * 52f, 15f + ease * 10f, false, new Color(1f, 0.52f, 0.14f, fade * 0.84f));
+                }
+                else
+                {
+                    bool fin = wTag == "sword_finisher";
+                    float rScale = b.Radius > 1f ? Math.Clamp(b.Radius / 56f, 0.86f, 1.22f) : 1.02f;
+                    Vector2 c = b.Pos + new Vector2(b.Facing * (8f + ease * (fin ? 15f : 10f)), -2f);
+                    float sz = ((fin ? 78f : 66f) + ease * 16f) * rScale;
+                    if (_texSoftSlashArc != null)
+                        DrawVfxCentered(_texSoftSlashArc, c, sz * 1.05f, sz * 0.92f, b.Facing < 0, new Color(1f, 0.52f, 0.14f, alpha * 0.56f));
+                    if (_vfxPetTigerClaw != null)
+                        DrawVfxCentered(_vfxPetTigerClaw, c + new Vector2(b.Facing * 3f, 0f), sz * 0.92f, sz * 0.78f, b.Facing < 0, new Color(1f, 0.96f, 0.86f, alpha * 0.94f));
+                    if (fin && _vfxProjTigerWandFang != null)
+                        DrawVfxCentered(_vfxProjTigerWandFang, c + new Vector2(b.Facing * 10f, 0f), 64f + ease * 14f, 26f, b.Facing < 0, new Color(1.06f, 1.0f, 0.92f, fade * 0.86f));
+                }
+            }
+            else if (b.Kind == "double_jump_ripple")
+            {
+                // Classic 2011 Flash Double-Jump (二段跳踏空水波纹): dual expanding 2.5D horizontal water ripples + delicate mist motes!
+                float fade = MathF.Pow(Math.Clamp(1f - p, 0f, 1f), 1.25f);
+                bool isTriple = b.Radius >= 2.5f;
+                Color waveTint = isTriple
+                    ? new Color(0.76f, 0.95f, 1.0f, fade * 0.96f)
+                    : new Color(0.90f, 0.98f, 1.0f, fade * 0.94f);
+                if (_texSoftRadialGlow != null)
+                {
+                    DrawVfxCentered(_texSoftRadialGlow, b.Pos + new Vector2(0f, 1f), 46f + ease * 58f, 14f + ease * 16f, false, new Color(0.48f, 0.88f, 1.0f, fade * 0.28f));
+                }
+                if (_vfxDoubleJumpRipple != null)
+                {
+                    float w1 = 36f + ease * 78f;
+                    float h1 = 11.5f + ease * 24f;
+                    DrawVfxCentered(_vfxDoubleJumpRipple, b.Pos + new Vector2(0f, 1f), w1, h1, false, waveTint);
+                    if (p > 0.10f)
+                    {
+                        float p2 = Math.Clamp((p - 0.10f) / 0.90f, 0f, 1f);
+                        float e2 = EaseOutCubic(p2);
+                        float f2 = MathF.Pow(1f - p2, 1.3f);
+                        DrawVfxCentered(_vfxDoubleJumpRipple, b.Pos + new Vector2(0f, 2.5f), 22f + e2 * 62f, 7.5f + e2 * 19f, true, new Color(1f, 1f, 1f, f2 * 0.78f));
+                    }
+                }
+                if (_texSoftRadialGlow != null)
+                {
+                    for (int mi = 0; mi < 4; mi++)
+                    {
+                        float side = (mi < 2 ? -1f : 1f) * (0.55f + (mi % 2) * 0.45f);
+                        Vector2 mp = b.Pos + new Vector2(side * (16f + ease * 36f), 1f - ease * (7f + (mi % 2) * 5f));
+                        DrawVfxCentered(_texSoftRadialGlow, mp, 6.5f * fade + 2f, 6.5f * fade + 2f, false, new Color(0.82f, 0.97f, 1.0f, fade * 0.65f));
+                    }
+                }
             }
             else if (b.Kind == "fusion_dragon_jump")
             {
@@ -7778,26 +9752,53 @@ public partial class MainGame : Node2D
                 float drawH = (72f + ease * 12f) * rScale;
                 float fwdGlide = isHeroHeavySkill ? (4f + ease * 36f) : ((6f + ease * 12f) * rScale);
                 Vector2 c = new(b.Pos.X + b.Facing * fwdGlide, MathF.Min(b.Pos.Y - 4f * rScale, groundY - drawH * 0.46f));
+                bool hsFrost = b.Text == "frost_dragon";
+                bool hsTiger = b.Text == "flame_tiger";
+                Color hsGlow = hsFrost ? new Color(0.24f, 0.86f, 1f, fade * 0.48f) : (hsTiger ? new Color(1f, 0.28f, 0.12f, fade * 0.50f) : new Color(1f, 0.80f, 0.24f, fade * 0.38f));
                 if (_texSoftSlashArc != null)
-                    DrawVfxCentered(_texSoftSlashArc, c, drawW * 1.06f, drawH * 1.06f, b.Facing < 0, new Color(1f, 0.80f, 0.24f, fade * 0.38f), b.Facing >= 0 ? -0.22f : 0.22f);
-                if (_vfxHeavySlash != null)
+                    DrawVfxCentered(_texSoftSlashArc, c, drawW * 1.12f, drawH * 1.12f, b.Facing < 0, hsGlow, b.Facing >= 0 ? -0.22f : 0.22f);
+                if (hsFrost && _vfxSwDragonHeavySlash != null)
+                {
+                    float fw = (114f + ease * 26f) * rScale;
+                    float fh = fw * (320f / 283f) * 0.86f;
+                    DrawVfxCentered(_vfxSwDragonHeavySlash, c, fw, fh, b.Facing < 0, new Color(1.08f, 1.06f, 1f, fade * 0.96f));
+                }
+                else if (hsTiger && _vfxSwTigerHeavySlash != null)
+                {
+                    float tw = (126f + ease * 28f) * rScale;
+                    float th = tw * (268f / 320f);
+                    DrawVfxCentered(_vfxSwTigerHeavySlash, c, tw, th, b.Facing < 0, new Color(1.10f, 1.04f, 1f, fade * 0.96f));
+                }
+                else if (_vfxHeavySlash != null)
+                {
                     DrawVfxCentered(_vfxHeavySlash, c, drawW, drawH, b.Facing < 0, new Color(1f, 0.98f, 0.90f, fade * 0.80f));
+                }
                 else if (_texSoftSlashArc != null)
                     DrawVfxCentered(_texSoftSlashArc, c + new Vector2(b.Facing * 3f, 0f), drawW, drawH * 0.92f, b.Facing < 0, new Color(1f, 1f, 1f, fade * 0.82f), b.Facing >= 0 ? -0.20f : 0.20f);
                 Vector2 skimPos = new(c.X + b.Facing * (drawW * 0.34f), groundY);
-                DrawPerspectiveEllipseFilled(skimPos, 16f * rScale * fade, 3.8f * rScale, new Color(1f, 0.92f, 0.56f, fade * 0.34f));
+                Color skimCol = hsFrost ? new Color(0.45f, 0.92f, 1f, fade * 0.42f) : (hsTiger ? new Color(1f, 0.38f, 0.14f, fade * 0.44f) : new Color(1f, 0.92f, 0.56f, fade * 0.34f));
+                DrawPerspectiveEllipseFilled(skimPos, 18f * rScale * fade, 4.2f * rScale, skimCol);
             }
             else if (b.Kind == "whirl_spark")
             {
                 float fade = 1f - p;
-                var windTex = _vfxPotWindPuff2 ?? _vfxPotWindPuff1;
+                bool wsFrost = b.Text == "frost_dragon";
+                bool wsTiger = b.Text == "flame_tiger";
+                var windTex = wsFrost ? (_vfxFusionPuffIce2 ?? _vfxPotWindPuff2) : (wsTiger ? (_vfxFusionPuffFire2 ?? _vfxPotWindPuff2) : (_vfxPotWindPuff2 ?? _vfxPotWindPuff1));
+                Color wsCol = wsFrost ? new Color(0.76f, 0.96f, 1.12f, fade * 0.62f) : (wsTiger ? new Color(1.16f, 0.56f, 0.34f, fade * 0.64f) : new Color(0.82f, 0.96f, 1f, fade * 0.42f));
                 if (windTex != null)
-                    DrawVfxCentered(windTex, b.Pos + new Vector2(0f, -8f), 96f + p * 20f, 26f, ((b.Ticks / 3) % 2) == 1, new Color(0.82f, 0.96f, 1f, fade * 0.42f));
+                    DrawVfxCentered(windTex, b.Pos + new Vector2(0f, -8f), 112f + p * 26f, 30f, ((b.Ticks / 3) % 2) == 1, wsCol);
             }
             else if (b.Kind == "thrust_spark")
             {
                 float fade = 1f - p;
-                if (_vfxThrust != null)
+                bool tsFrost = b.Text == "frost_dragon";
+                bool tsTiger = b.Text == "flame_tiger";
+                if (tsFrost && _vfxFusionRingIce != null)
+                    DrawVfxCentered(_vfxFusionRingIce, b.Pos + new Vector2(-b.Facing * 10f, -4f), 26f, 48f + p * 14f, false, new Color(0.82f, 0.98f, 1.12f, fade * 0.72f), MathF.PI * 0.5f);
+                else if (tsTiger && _vfxFusionRingFire != null)
+                    DrawVfxCentered(_vfxFusionRingFire, b.Pos + new Vector2(-b.Facing * 10f, -4f), 26f, 48f + p * 14f, false, new Color(1.18f, 0.62f, 0.38f, fade * 0.74f), MathF.PI * 0.5f);
+                else if (_vfxThrust != null)
                     DrawVfxCentered(_vfxThrust, b.Pos + new Vector2(b.Facing * 14f, -6f), 68f + p * 18f, 21f, b.Facing < 0, new Color(0.84f, 0.97f, 1f, fade * 0.48f));
             }
             else if (b.Kind == "earth_shatter")
@@ -7834,45 +9835,153 @@ public partial class MainGame : Node2D
             }
             else if (b.Kind == "earth_spike")
             {
-                // Authentic 2011 Flash 地突: crisp luminous crystal spires (~1.5x hero height) anchored to cast surface!
+                // Authentic 2011 Flash 地突 + Royal Frost-Dragon《极寒冰晶龙牙突》 / Flame-Tiger《赤焰虎牙熔岩突》!
                 float rise = EaseOutBack(Math.Min(1f, p * 3.2f));
-                float fade = p < 0.66f ? 1f : (1f - (p - 0.66f) / 0.34f);
+                float fade = p < 0.68f ? 1f : (1f - (p - 0.68f) / 0.32f);
                 float spSurfY = _world.GetSurfaceYBelow(b.Pos.X, b.Pos.Y);
                 Vector2 gPos = new Vector2(b.Pos.X, MathF.Min(spSurfY, SimulationWorld.GroundY - 2f));
-                DrawPerspectiveEllipseFilled(gPos, 21f * rise, 5.5f, new Color(1f, 0.68f, 0.18f, fade * 0.26f));
-                float drawW = 62f * Math.Clamp(rise, 0.4f, 1.06f);
-                float drawH = 82f * rise;
-                if (_vfxEarthSpike != null)
-                    DrawVfxCentered(_vfxEarthSpike, gPos + new Vector2(0f, -drawH * 0.46f), drawW, drawH, b.Facing < 0, new Color(1f, 1f, 1f, fade * 0.86f));
+                if (b.Text == "frost_dragon" && _vfxMgDragonEarthSpike != null)
+                {
+                    float wScale = Math.Clamp(rise, 0.42f, 1.06f);
+                    float drawH = 104f * rise;
+                    float drawW = 81f * wScale;
+                    if (_vfxFusionRingIce != null)
+                        DrawVfxCentered(_vfxFusionRingIce, gPos + new Vector2(0f, -2f), 74f * wScale, 20f * wScale, false, new Color(0.84f, 0.98f, 1.12f, fade * 0.68f));
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(0f, -drawH * 0.44f), drawW * 1.24f, drawH * 1.12f, false, new Color(0.24f, 0.84f, 1.0f, fade * 0.30f));
+                    DrawVfxCentered(_vfxMgDragonEarthSpike, gPos + new Vector2(0f, 6f - drawH * 0.50f), drawW, drawH, b.Facing < 0, new Color(1.06f, 1.08f, 1.12f, fade * 0.96f));
+                }
+                else if (b.Text == "flame_tiger" && _vfxMgTigerEarthSpike != null)
+                {
+                    float wScale = Math.Clamp(rise, 0.42f, 1.06f);
+                    float drawH = 105f * rise;
+                    float drawW = 81f * wScale;
+                    if (_vfxFusionRingFire != null)
+                        DrawVfxCentered(_vfxFusionRingFire, gPos + new Vector2(0f, -2f), 76f * wScale, 21f * wScale, false, new Color(1.16f, 0.66f, 0.40f, fade * 0.70f));
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(0f, -drawH * 0.44f), drawW * 1.26f, drawH * 1.12f, false, new Color(1.0f, 0.28f, 0.08f, fade * 0.32f));
+                    DrawVfxCentered(_vfxMgTigerEarthSpike, gPos + new Vector2(0f, 6f - drawH * 0.50f), drawW, drawH, b.Facing < 0, new Color(1.08f, 1.04f, 1.0f, fade * 0.96f));
+                }
+                else
+                {
+                    DrawPerspectiveEllipseFilled(gPos, 21f * rise, 5.5f, new Color(1f, 0.68f, 0.18f, fade * 0.26f));
+                    float drawW = 62f * Math.Clamp(rise, 0.4f, 1.06f);
+                    float drawH = 82f * rise;
+                    if (_vfxEarthSpike != null)
+                        DrawVfxCentered(_vfxEarthSpike, gPos + new Vector2(0f, -drawH * 0.46f), drawW, drawH, b.Facing < 0, new Color(1f, 1f, 1f, fade * 0.86f));
+                }
+            }
+            else if (b.Kind == "fire_pillar_core")
+            {
+                // Unified ground eruption fissure glow + subtle translucent Royal Guardian Totem rising behind channeling Mage!
+                float rise = p < 0.22f ? EaseOutCubic(p / 0.22f) : 1.0f;
+                float fade = p > 0.62f ? (1f - (p - 0.62f) / 0.38f) : 1.0f;
+                float fpSurfY = _world.GetSurfaceYBelow(b.Pos.X, b.Pos.Y);
+                Vector2 gPos = new Vector2(b.Pos.X, MathF.Min(fpSurfY, SimulationWorld.GroundY - 2f));
+                bool isFrost = b.Text == "frost_dragon";
+                bool isTiger = b.Text == "flame_tiger";
+                Color poolCol = isFrost
+                    ? new Color(0.26f, 0.86f, 1.0f, fade * 0.26f)
+                    : (isTiger ? new Color(1.0f, 0.30f, 0.08f, fade * 0.28f) : new Color(1.0f, 0.54f, 0.12f, fade * 0.24f));
+                DrawPerspectiveEllipseFilled(gPos, 132f * rise, 13f * rise, poolCol);
+                if (isFrost && _vfxMgDragonPillarTotem != null)
+                {
+                    float th = 166f * rise;
+                    float tw = th * (296f / 360f);
+                    DrawVfxCentered(_vfxMgDragonPillarTotem, gPos + new Vector2(0f, -4f - th * 0.50f), tw, th, b.Facing < 0, new Color(1.04f, 1.08f, 1.14f, fade * 0.38f));
+                }
+                else if (isTiger && _vfxMgTigerPillarTotem != null)
+                {
+                    float th = 162f * rise;
+                    float tw = th * (349f / 360f);
+                    DrawVfxCentered(_vfxMgTigerPillarTotem, gPos + new Vector2(0f, -4f - th * 0.50f), tw, th, b.Facing < 0, new Color(1.08f, 1.04f, 1.0f, fade * 0.40f));
+                }
             }
             else if (b.Kind == "fire_pillar")
             {
-                // Translucent 2011 Flash spiraling flame pillar proportioned cleanly so burning enemies inside stay visible!
-                float rise = p < 0.18f ? EaseOutCubic(p / 0.18f) : 1.0f;
-                float fade = p > 0.70f ? (1f - (p - 0.70f) / 0.30f) : 1.0f;
-                float flickerW = 1.0f + MathF.Sin(b.Ticks * 0.72f + b.Pos.X * 0.1f) * 0.06f;
-                float flickerH = 1.0f + MathF.Cos(b.Ticks * 0.65f + b.Pos.X * 0.1f) * 0.05f;
-                bool flipFlame = ((b.Ticks / 5) + (b.Facing < 0 ? 1 : 0)) % 2 == 1;
+                // Staggered V-Wing Elemental Geyser Eruption: sculpted separation across [-110, -54, +54, +110] with clean center breathing room!
+                bool isOuterWing = b.Radius >= 72f;
+                float delay = isOuterWing ? 0.09f : 0f;
+                if (p <= delay) continue;
+                float lp = Math.Clamp((p - delay) / (1f - delay), 0f, 1f);
+                float rise = lp < 0.22f ? EaseOutBack(lp / 0.22f) : 1.0f;
+                float fade = lp > 0.70f ? (1f - (lp - 0.70f) / 0.30f) : 1.0f;
+                float breathW = 1.0f + MathF.Sin(b.Ticks * 0.36f + (isOuterWing ? 1.2f : 0f)) * 0.04f;
+                float breathH = 1.0f + MathF.Cos(b.Ticks * 0.32f + (isOuterWing ? 0.9f : 0f)) * 0.035f;
+                float wingScale = isOuterWing ? 0.84f : 1.0f;
+                float sideSign = b.Facing >= 0 ? 1f : -1f;
+                float outTilt = sideSign * (isOuterWing ? 0.065f : 0.028f);
+                bool flipH = b.Facing < 0;
                 float fpSurfY = _world.GetSurfaceYBelow(b.Pos.X, b.Pos.Y);
-                Vector2 gPos = new Vector2(b.Pos.X, MathF.Min(fpSurfY, SimulationWorld.GroundY - 2f));
-                DrawPerspectiveEllipseFilled(gPos, 20f * rise, 5.5f, new Color(1f, 0.38f, 0.08f, fade * 0.28f));
-                float drawW = 52f * flickerW;
-                float drawH = 126f * rise * flickerH;
-                if (_vfxFirePillar != null)
-                    DrawVfxCentered(_vfxFirePillar, gPos + new Vector2(0f, -drawH * 0.48f), drawW, drawH, flipFlame, new Color(1f, 1f, 1f, fade * 0.80f));
+                Vector2 gPos = new Vector2(b.Pos.X + sideSign * (isOuterWing ? 8f : 2f), MathF.Min(fpSurfY, SimulationWorld.GroundY - 2f));
+                if (b.Text == "frost_dragon" && _vfxMgDragonFirePillar != null)
+                {
+                    float drawH = 148f * wingScale * Math.Clamp(rise, 0.35f, 1.06f) * breathH;
+                    float drawW = drawH * 0.63f * breathW;
+                    if (_vfxFusionRingIce != null)
+                        DrawVfxCentered(_vfxFusionRingIce, gPos + new Vector2(0f, -2f), 72f * wingScale, 19f * wingScale, flipH, new Color(0.86f, 0.98f, 1.12f, fade * 0.64f));
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(0f, -drawH * 0.46f), drawW * 1.16f, drawH * 1.02f, false, new Color(0.24f, 0.86f, 1.0f, fade * 0.26f));
+                    DrawVfxCentered(_vfxMgDragonFirePillar, gPos + new Vector2(0f, 7f - drawH * 0.50f), drawW, drawH, flipH, new Color(1.06f, 1.08f, 1.12f, fade * 0.92f), outTilt);
+                }
+                else if (b.Text == "flame_tiger" && _vfxMgTigerFirePillar != null)
+                {
+                    float drawH = 150f * wingScale * Math.Clamp(rise, 0.35f, 1.06f) * breathH;
+                    float drawW = drawH * 0.62f * breathW;
+                    if (_vfxFusionRingFire != null)
+                        DrawVfxCentered(_vfxFusionRingFire, gPos + new Vector2(0f, -2f), 74f * wingScale, 20f * wingScale, flipH, new Color(1.18f, 0.66f, 0.40f, fade * 0.66f));
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(0f, -drawH * 0.46f), drawW * 1.16f, drawH * 1.02f, false, new Color(1.0f, 0.28f, 0.08f, fade * 0.28f));
+                    DrawVfxCentered(_vfxMgTigerFirePillar, gPos + new Vector2(0f, 7f - drawH * 0.50f), drawW, drawH, flipH, new Color(1.08f, 1.04f, 1.0f, fade * 0.92f), outTilt);
+                }
+                else
+                {
+                    float drawH = 146f * wingScale * Math.Clamp(rise, 0.35f, 1.06f) * breathH;
+                    float drawW = drawH * 0.63f * breathW;
+                    DrawPerspectiveEllipseFilled(gPos, 28f * wingScale, 6.8f * wingScale, new Color(1f, 0.46f, 0.10f, fade * 0.28f));
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(0f, -drawH * 0.46f), drawW * 1.14f, drawH * 1.02f, false, new Color(1.0f, 0.42f, 0.08f, fade * 0.24f));
+                    if (_vfxFirePillar != null)
+                        DrawVfxCentered(_vfxFirePillar, gPos + new Vector2(0f, 7f - drawH * 0.50f), drawW, drawH, flipH, new Color(1.05f, 1.02f, 1.0f, fade * 0.92f), outTilt);
+                }
             }
             else if (b.Kind == "blink")
             {
-                // Authentic 2011 Flash 闪现: proportioned vertical warp column matching hero/pet stature!
+                // Authentic 2011 Flash 闪现 + Royal Frost-Dragon《冰龙极光折跃》 / Flame-Tiger《炎虎闪焰折跃》!
                 bool isPetBlink = b.Radius > 0f && b.Radius <= 38f;
                 float sc = isPetBlink ? 0.74f : 1.0f;
-                float fade = 1f - p;
+                float fade = 1f - p * 0.92f;
                 float rise = p < 0.20f ? EaseOutCubic(p / 0.20f) : 1.0f;
-                Vector2 gPos = new Vector2(b.Pos.X, MathF.Min(b.Pos.Y + (isPetBlink ? 16f : 26f), SimulationWorld.GroundY - 2f));
-                float drawW = 54f * sc * (0.88f + p * 0.16f);
-                float drawH = 94f * sc * rise;
-                if (_vfxBlink != null)
-                    DrawVfxCentered(_vfxBlink, gPos + new Vector2(0f, -drawH * 0.46f), drawW, drawH, false, new Color(1f, 1f, 1f, fade * (isPetBlink ? 0.76f : 0.84f)));
+                Vector2 gPos = new Vector2(b.Pos.X, MathF.Min(b.Pos.Y + (isPetBlink ? 16f : 28f), SimulationWorld.GroundY - 2f));
+                if (!isPetBlink && b.Text == "frost_dragon" && _vfxMgDragonBlink != null)
+                {
+                    float wGrow = 0.92f + p * 0.14f;
+                    float drawH = 138f * rise;
+                    float drawW = 67f * wGrow;
+                    if (_vfxFusionRingIce != null)
+                        DrawVfxCentered(_vfxFusionRingIce, gPos + new Vector2(0f, -2f), 78f * wGrow, 22f * wGrow, false, new Color(0.86f, 0.98f, 1.12f, (1f - p) * 0.76f));
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(0f, -drawH * 0.46f), drawW * 1.34f, drawH * 1.06f, false, new Color(0.26f, 0.88f, 1.0f, (1f - p) * 0.34f));
+                    DrawVfxCentered(_vfxMgDragonBlink, gPos + new Vector2(0f, 8f - drawH * 0.50f), drawW, drawH, b.Facing < 0, new Color(1.06f, 1.08f, 1.14f, (1f - p) * 0.95f));
+                }
+                else if (!isPetBlink && b.Text == "flame_tiger" && _vfxMgTigerBlink != null)
+                {
+                    float wGrow = 0.92f + p * 0.14f;
+                    float drawH = 138f * rise;
+                    float drawW = 83f * wGrow;
+                    if (_vfxFusionRingFire != null)
+                        DrawVfxCentered(_vfxFusionRingFire, gPos + new Vector2(0f, -2f), 82f * wGrow, 23f * wGrow, false, new Color(1.18f, 0.66f, 0.40f, (1f - p) * 0.78f));
+                    if (_texSoftRadialGlow != null)
+                        DrawVfxCentered(_texSoftRadialGlow, gPos + new Vector2(0f, -drawH * 0.46f), drawW * 1.28f, drawH * 1.06f, false, new Color(1.0f, 0.30f, 0.08f, (1f - p) * 0.34f));
+                    DrawVfxCentered(_vfxMgTigerBlink, gPos + new Vector2(0f, 10f - drawH * 0.50f), drawW, drawH, b.Facing < 0, new Color(1.10f, 1.04f, 1.0f, (1f - p) * 0.95f));
+                }
+                else
+                {
+                    float drawW = 54f * sc * (0.88f + p * 0.16f);
+                    float drawH = 94f * sc * rise;
+                    if (_vfxBlink != null)
+                        DrawVfxCentered(_vfxBlink, gPos + new Vector2(0f, -drawH * 0.46f), drawW, drawH, false, new Color(1f, 1f, 1f, (1f - p) * (isPetBlink ? 0.76f : 0.84f)));
+                }
             }
             else if (b.Kind == "dragon_breath")
             {
@@ -7934,16 +10043,64 @@ public partial class MainGame : Node2D
             }
             else if (b.Kind == "star_summon")
             {
-                float fade = p < 0.65f ? 1f : (1f - (p - 0.65f) / 0.35f);
-                Vector2 rc = new Vector2(b.Pos.X, MathF.Min(b.Pos.Y + 8f, SimulationWorld.GroundY - 12f));
-                if (_vfxGodStarBurst != null)
-                    DrawPixelfxFrame(_vfxGodStarBurst, 208, 150, 5, 2, 16, p, rc, 0.66f, false, new Color(1f, 0.84f, 0.48f, fade * 0.86f), 0.50f, 0.78f);
+                // Radiant Astral / Elemental Star-Burst Flare on cast (strictly star-ray burst + ground-plane light pool, ZERO circular ring around hero!)
+                float fade = p < 0.62f ? 1f : (1f - (p - 0.62f) / 0.38f);
+                bool isEnemyCast = b.Radius > 0f && b.Radius < 60f;
+                bool isFrost = !isEnemyCast && b.Text == "frost_dragon";
+                bool isTiger = !isEnemyCast && b.Text == "flame_tiger";
+                Vector2 rc = new Vector2(b.Pos.X, MathF.Min(b.Pos.Y + 4f, SimulationWorld.GroundY - 16f));
+                if (!isEnemyCast)
+                {
+                    float surfY = MathF.Min(_world.GetSurfaceYBelow(b.Pos.X, b.Pos.Y + 26f), SimulationWorld.GroundY - 2f);
+                    Vector2 gPool = new(b.Pos.X, surfY);
+                    Color gCol = isFrost ? new Color(0.30f, 0.88f, 1f, fade * 0.28f)
+                        : (isTiger ? new Color(1f, 0.36f, 0.10f, fade * 0.30f) : new Color(1f, 0.58f, 0.14f, fade * 0.30f));
+                    DrawPerspectiveEllipseFilled(gPool, (62f + ease * 36f), 11f, gCol);
+                    // Strictly NO circular _vfxFusionStarburst* disc around hero! Pure 8-ray cross starlight flare + soft radial core glow only!
+                    if (_texSoftRadialGlow != null)
+                    {
+                        Color glowCol = isFrost ? new Color(0.32f, 0.90f, 1f, fade * 0.34f)
+                            : (isTiger ? new Color(1f, 0.42f, 0.12f, fade * 0.36f) : new Color(1f, 0.62f, 0.16f, fade * 0.36f));
+                        DrawVfxCentered(_texSoftRadialGlow, rc, 68f + ease * 32f, 68f + ease * 32f, false, glowCol);
+                    }
+                    Color rayCol = isFrost ? new Color(0.55f, 0.94f, 1f, fade * 0.82f)
+                        : (isTiger ? new Color(1f, 0.56f, 0.20f, fade * 0.84f) : new Color(1f, 0.76f, 0.22f, fade * 0.86f));
+                    DrawFlashStar4(rc, 24f + ease * 16f, 4.4f * fade, rayCol, new Color(1f, 1f, 0.96f, fade * 0.90f), p * 0.9f);
+                    DrawFlashStar4(rc, 16f + ease * 12f, 3.0f * fade, rayCol, new Color(1f, 1f, 0.96f, fade * 0.76f), p * 0.9f + MathF.PI * 0.25f);
+                }
+                if (isEnemyCast && _vfxGodStarBurst != null)
+                {
+                    DrawPixelfxFrame(_vfxGodStarBurst, 208, 150, 5, 2, 16, p, rc, 0.62f, false, new Color(1.06f, 0.86f, 1.15f, fade * 0.86f), 0.50f, 0.72f);
+                }
             }
             else if (b.Kind == "star_hit")
             {
-                float pfxAlpha = p < 0.82f ? 0.95f : (1f - p) / 0.18f * 0.95f;
-                if (_vfxGodPhoenixNova != null)
-                    DrawPixelfxFrame(_vfxGodPhoenixNova, 216, 136, 4, 0, 7, p, b.Pos + new Vector2(0f, -6f), 0.72f, false, new Color(1f, 0.96f, 0.78f, pfxAlpha), 0.39f, 0.78f);
+                // Blooming Elemental Star-Lotus Impact Explosion across Base (Phoenix-Lotus), Frost-Dragon (Glacier-Lotus), and Flame-Tiger (Volcanic Magma-Burst)!
+                bool isFrost = b.Text == "frost_dragon";
+                bool isTiger = b.Text == "flame_tiger";
+                float bloom = p < 0.28f ? EaseOutBack(p / 0.28f) : (1.0f + (p - 0.28f) * 0.18f);
+                float fade = p < 0.58f ? 1f : (1f - (p - 0.58f) / 0.42f);
+                if (_texSoftRadialGlow != null)
+                {
+                    Color glowCol = isFrost ? new Color(0.26f, 0.88f, 1f, fade * 0.38f)
+                        : (isTiger ? new Color(1f, 0.28f, 0.08f, fade * 0.42f) : new Color(1f, 0.46f, 0.10f, fade * 0.38f));
+                    DrawVfxCentered(_texSoftRadialGlow, b.Pos, (56f + ease * 30f), (56f + ease * 30f), false, glowCol);
+                }
+                Texture2D? impTex = isFrost ? (_vfxMgDragonStarImpact ?? _vfxMgBaseStarImpact)
+                    : (isTiger ? (_vfxMgTigerStarImpact ?? _vfxMgBaseStarImpact) : _vfxMgBaseStarImpact);
+                if (impTex != null)
+                {
+                    float baseSz = (isFrost || isTiger) ? 64f : 58f;
+                    float impSz = baseSz * Math.Clamp(bloom, 0.42f, 1.18f);
+                    DrawVfxCentered(impTex, b.Pos, impSz, impSz, false, new Color(1.08f, 1.05f, 1.04f, fade * 0.95f), p * 0.48f);
+                }
+                else if (_vfxGodPhoenixNova != null)
+                {
+                    DrawPixelfxFrame(_vfxGodPhoenixNova, 216, 136, 4, 0, 7, p, b.Pos + new Vector2(0f, -6f), 0.72f, false, new Color(1f, 0.96f, 0.78f, fade * 0.92f), 0.39f, 0.78f);
+                }
+                Color starCol = isFrost ? new Color(0.50f, 0.94f, 1f, fade * 0.92f)
+                    : (isTiger ? new Color(1f, 0.52f, 0.14f, fade * 0.92f) : new Color(1f, 0.78f, 0.24f, fade * 0.90f));
+                DrawFlashStar4(b.Pos, (22f * (1f - p * 0.35f) + 6f), 4.6f * fade, starCol, new Color(1f, 1f, 0.98f, fade * 0.98f), p * 1.2f);
             }
             else if (b.Kind == "god_holy_wave")
             {
@@ -8048,7 +10205,7 @@ public partial class MainGame : Node2D
                 float fade = 1f - p;
                 if (b.Kind == "boss_phase2")
                 {
-                    bool arcaneP2 = b.Text.Contains("元素");
+                    bool arcaneP2 = (b.Text ?? "").Contains("元素");
                     Vector2 p2Ground = new(b.Pos.X, MathF.Min(b.Pos.Y + 6f, SimulationWorld.GroundY - 2f));
                     if (arcaneP2 && _vfxGodStarBurst != null)
                         DrawPixelfxFrame(_vfxGodStarBurst, 208, 150, 5, 2, 18, p, p2Ground, 1.18f, false, new Color(0.74f, 0.88f, 1.15f, fade * 0.96f), 0.50f, 0.84f);
@@ -8114,24 +10271,23 @@ public partial class MainGame : Node2D
         }
     }
 
+    private static readonly Color[] BossHudBarColors = { new("#dc2626"), new("#f59e0b"), new("#22c55e") };
+
     private void DrawFloatingTexts()
     {
-        foreach (var f in _floats)
+        for (int i = 0; i < _floats.Count; i++)
         {
+            var f = _floats[i];
             Vector2 fPos = (f.PrevPos != Vector2.Zero && _renderInterpFrac < 0.999f)
                 ? f.PrevPos.Lerp(f.Pos, _renderInterpFrac)
                 : f.Pos;
             float alpha = Math.Clamp(f.TicksLeft / 16f, 0f, 1f) * 0.92f;
             float age = Math.Max(0, f.MaxTicks - f.TicksLeft);
             float pop = age < 6 ? (1.18f - age * 0.030f) : 1.0f;
-            bool isMiss = f.Text.Contains("MISS") || f.Text.Contains("闪避");
-            float basePt = isMiss ? 11.5f : 13.5f;
+            float basePt = f.IsMiss ? 11.5f : 13.5f;
             int sz = Math.Clamp((int)(basePt * Math.Clamp(f.Scale, 0.85f, 1.65f) * pop), 11, 24);
-            Color outline = new Color(0.08f, 0.03f, 0.02f, alpha * 0.82f);
-            DrawString(_font, fPos + new Vector2(-1f, 0), f.Text, HorizontalAlignment.Left, -1, sz, outline);
-            DrawString(_font, fPos + new Vector2(1f, 0), f.Text, HorizontalAlignment.Left, -1, sz, outline);
-            DrawString(_font, fPos + new Vector2(0, -1f), f.Text, HorizontalAlignment.Left, -1, sz, outline);
-            DrawString(_font, fPos + new Vector2(0, 1.2f), f.Text, HorizontalAlignment.Left, -1, sz, outline);
+            Color outline = new(0.08f, 0.03f, 0.02f, alpha * 0.86f);
+            DrawStringOutline(_font, fPos, f.Text, HorizontalAlignment.Left, -1, sz, 3, outline);
             DrawString(_font, fPos, f.Text, HorizontalAlignment.Left, -1, sz, new Color(f.Color.R, f.Color.G, f.Color.B, alpha));
         }
     }
@@ -8207,10 +10363,17 @@ public partial class MainGame : Node2D
                 DrawRoundedWarmPanel(SettingsPanelRect, new Color(0.92f, 0.85f, 0.72f, 0.98f), new Color("#8b5a2b"));
             }
 
-            // Carved wooden top banner title + subtle hover glow aligned directly over painted close button on ui_settings_panel.png
+            // Carved wooden top banner title + painted faceted Ruby X close medallion at top-right corner
             DrawStringShadow(new Vector2(SettingsPanelRect.Position.X, SettingsPanelRect.Position.Y + 67f), "冒险设置", 15, new Color("#fef08a"), HorizontalAlignment.Center, SettingsPanelRect.Size.X);
-            if (BtnSettingsCloseRect.HasPoint(_mousePos))
-                DrawArc(BtnSettingsCloseRect.GetCenter(), 14f, 0f, MathF.Tau, 20, new Color(1f, 0.92f, 0.48f, 0.90f), 1.8f);
+            bool hovSetClose = BtnSettingsCloseRect.HasPoint(_mousePos);
+            if (hovSetClose && _texSoftRadialGlow != null)
+                DrawTextureRect(_texSoftRadialGlow, BtnSettingsCloseRect.Grow(7f), false, new Color(1f, 0.88f, 0.36f, 0.48f));
+            if (_texUiMapCloseRuby != null)
+            {
+                DrawTextureRect(_texUiMapCloseRuby, new Rect2(BtnSettingsCloseRect.Position + new Vector2(1.5f, 2.5f), BtnSettingsCloseRect.Size), false, new Color(0f, 0f, 0f, 0.45f));
+                DrawTextureRect(_texUiMapCloseRuby, hovSetClose ? BtnSettingsCloseRect.Grow(1.2f) : BtnSettingsCloseRect, false,
+                    hovSetClose ? new Color(1.14f, 1.08f, 1.02f, 1f) : Colors.White);
+            }
 
             // 3 Game-Art Parchment Rows with Antique Brass & Glowing Crystal Gem Toggles (zero code-like rectangles!)
             DrawParchmentGemToggleRow(BtnHudInfHeroRect, "角色无限复活",
@@ -8233,7 +10396,9 @@ public partial class MainGame : Node2D
         }
 
         // 3. TOP-RIGHT ORNATE BOSS MULTI-BAR HUD
-        var boss = _world.Enemies.FirstOrDefault(e => e.IsBoss && !e.Dead);
+        EnemyEntity? boss = null;
+        for (int ei = 0; ei < _world.Enemies.Count; ei++)
+            if (_world.Enemies[ei].IsBoss && !_world.Enemies[ei].Dead) { boss = _world.Enemies[ei]; break; }
         if (boss != null)
         {
             const int totalBars = 3;
@@ -8246,9 +10411,8 @@ public partial class MainGame : Node2D
             float trailScaled = Math.Clamp(_hudBossHpTrail, 0f, 1f) * totalBars;
             float trailFrac = Math.Clamp(trailScaled - (activeBarIdx - 1), barFrac, 1f);
 
-            Color[] barColors = { new Color("#dc2626"), new Color("#f59e0b"), new Color("#22c55e") };
-            Color currFill = barColors[activeBarIdx - 1];
-            Color underFill = activeBarIdx > 1 ? barColors[activeBarIdx - 2] : new Color("#1a0c0e");
+            Color currFill = BossHudBarColors[activeBarIdx - 1];
+            Color underFill = activeBarIdx > 1 ? BossHudBarColors[activeBarIdx - 2] : new Color("#1a0c0e");
 
             float panelX = 776f, panelY = 4f, panelW = 492f, panelH = 123f;
             float barX = panelX + 68f, barY = panelY + 54f, barW = 282f, barH = 14f;
@@ -8268,8 +10432,10 @@ public partial class MainGame : Node2D
                 float bfw = bossPortraitSheet.GetWidth() / (float)bFrames;
                 float bfh = bossPortraitSheet.GetHeight();
                 Rect2 bossSrc = new Rect2(bfw * 0.16f, bfh * 0.08f, bfw * 0.68f, bfh * 0.68f);
-                DrawTextureRectRegion(bossPortraitSheet, new Rect2(bCenter.X - 19f, bCenter.Y - 19f, 38f, 38f), bossSrc);
+                // 33x33 inscribed square diagonal = 23.3px < 24.0px circular medallion radius (zero corner poke-out!)
+                DrawTextureRectRegion(bossPortraitSheet, new Rect2(bCenter.X - 16.5f, bCenter.Y - 16.5f, 33f, 33f), bossSrc);
             }
+            DrawArc(bCenter, 23.2f, 0f, MathF.Tau, 28, new Color(0.14f, 0.04f, 0.05f, 0.90f), 2.4f, true);
             DrawArc(bCenter, 24.5f, 0f, MathF.Tau, 28, new Color("#d4a24c"), 2.0f, true);
 
             Rect2 bossNamePlaque = new(barX - 2f, barY - 24f, barW + 4f, 18f);
@@ -8310,11 +10476,11 @@ public partial class MainGame : Node2D
         if (!_settingsMenuOpen)
         {
             DrawMinimap(boss != null);
-            DrawQuickAccessToolbar();
+            DrawBottomRightSystemMedallionDock(isWorldMap: false);
         }
 
         // 4. CLEAN SIDE LOOT FEED (above right skill bar)
-        DrawLootFeed();
+        // Right-side loot pickup feed removed per player UX feedback
 
         // 5. COMPACT UNIFIED STACKED 4x2 COMBAT HUD:
         //    1P on Bottom-Left, 2P on Bottom-Right; Top Row = 4 Skills, Bottom Row = 4 Item Belt Slots
@@ -8472,24 +10638,7 @@ public partial class MainGame : Node2D
         }
     }
 
-    private void DrawLootFeed()
-    {
-        if (_lootFeed.Count == 0) return;
-        float baseY = 592f;
-        for (int i = 0; i < _lootFeed.Count; i++)
-        {
-            var entry = _lootFeed[_lootFeed.Count - 1 - i];
-            float alpha = Math.Clamp(entry.TicksLeft / 35f, 0f, 1f);
-            float y = baseY - i * 24f;
-            float w = Math.Clamp(entry.Text.Length * 11f + 32f, 118f, 240f);
-            float x = 1264f - w;
-            Rect2 lfR = new Rect2(x, y - 16f, w, 20f);
-            DrawChamferedPlaque(lfR, 5f, new Color(0.16f, 0.10f, 0.05f, 0.80f * alpha));
-            DrawChamferedOutline(lfR, 5f, new Color(0.78f, 0.60f, 0.30f, 0.62f * alpha), 1.0f);
-            DrawCircle(new Vector2(x + 10f, y - 6f), 4f, new Color(entry.DotColor.R, entry.DotColor.G, entry.DotColor.B, alpha));
-            DrawString(_font, new Vector2(x + 20f, y - 2f), entry.Text, HorizontalAlignment.Left, -1, 11, new Color(1f, 0.96f, 0.86f, alpha));
-        }
-    }
+
 
     private void DrawPlayerUnitFrame(PlayerEntity p, float ox, float hpTrail, bool isP2, string subLabel, float sc)
     {
@@ -8499,14 +10648,15 @@ public partial class MainGame : Node2D
         Vector2 pCenter = new Vector2(ox + 48f * sc, panelY + 42f * sc);
 
         DrawCircle(pCenter, 27f * sc, isP2 ? new Color("#1c2636") : new Color("#2b170c"));
-        var pSheet = p.IsFusionArmorVisible ? (GetFusionArmorSheet(p) ?? (p.Class == PlayerClass.Mage ? _sheetMage : _sheetSwordsman)) : (p.Class == PlayerClass.Mage ? _sheetMage : _sheetSwordsman);
+        var pSheet = p.IsFusionArmorVisible ? (GetFusionArmorSheet(p) ?? GetHeroBaseSheet(p.Class)) : GetHeroBaseSheet(p.Class);
         if (pSheet != null)
         {
             int portFrames = Math.Max(1, (int)MathF.Round(pSheet.GetWidth() / MathF.Max(1f, pSheet.GetHeight())));
             float fw = pSheet.GetWidth() / (float)portFrames;
             float fh = pSheet.GetHeight();
             Rect2 srcPortrait = new Rect2(fw * 0.16f, fh * 0.05f, fw * 0.68f, fh * 0.68f);
-            DrawTextureRectRegion(pSheet, new Rect2(pCenter.X - 21f * sc, pCenter.Y - 22f * sc, 42f * sc, 42f * sc), srcPortrait);
+            // 37.5x37.5 inscribed square diagonal = 26.5px < 27px circular portrait well under _texUiPlayerHud!
+            DrawTextureRectRegion(pSheet, new Rect2(pCenter.X - 18.75f * sc, pCenter.Y - 19.25f * sc, 37.5f * sc, 37.5f * sc), srcPortrait);
         }
 
         if (_texUiPlayerHud != null)
@@ -8591,26 +10741,38 @@ public partial class MainGame : Node2D
                 : (petFlashing ? new Color(1.52f, 1.38f, 1.28f, 1f) : Colors.White);
             float iconSz = 33.4f * sc;
             Rect2 iconDst = new(petPortC.X - iconSz * 0.48f, petPortC.Y - iconSz * 0.50f, iconSz, iconSz);
-            if (petWincing && firstSp.LineId == "frost_dragon" && _texSpiritDragonSheets[evoIdx] != null)
+            Texture2D? hudPetSheet = firstSp.LineId switch
             {
-                var dSheet = _texSpiritDragonSheets[evoIdx]!;
-                float fw = dSheet.GetWidth() / 7f, fh = dSheet.GetHeight();
-                DrawTextureRectRegion(dSheet, iconDst, new Rect2(6f * fw + fw * 0.11f, fh * 0.12f, fw * 0.78f, fh * 0.78f), iconMod);
-            }
-            else if (petWincing && firstSp.LineId == "flame_tiger" && _texSpiritTigerSheets[evoIdx] != null)
+                "frost_dragon" => _texSpiritDragonSheets[evoIdx],
+                "flame_tiger"  => _texSpiritTigerSheets[evoIdx],
+                "stone_golem"  => _texSpiritStoneSheets[evoIdx],
+                "water_fairy"  => _texSpiritWaterSheets[evoIdx],
+                _              => (firstSp.IsHealer ? _texSpiritWaterSheets[evoIdx] : _texSpiritMoonSheets[evoIdx])
+            };
+            if (hudPetSheet != null && hudPetSheet.GetWidth() >= hudPetSheet.GetHeight() * 4)
             {
-                var tSheet = _texSpiritTigerSheets[evoIdx]!;
-                float fw = tSheet.GetWidth() / 9f, fh = tSheet.GetHeight();
-                DrawTextureRectRegion(tSheet, iconDst, new Rect2(8f * fw + fw * 0.02f, fh * 0.16f, fw * 0.78f, fh * 0.78f), iconMod);
+                int totHudF = Math.Max(4, hudPetSheet.GetWidth() / Math.Max(1, hudPetSheet.GetHeight()));
+                float fw = hudPetSheet.GetWidth() / (float)totHudF;
+                float fh = hudPetSheet.GetHeight();
+                int hudFrame = 0;
+                if (petWincing)
+                {
+                    hudFrame = totHudF - 1;
+                }
+                else if (!spDown)
+                {
+                    int hTick = (int)(Time.GetTicksMsec() / 90) + (isP2 ? 37 : 0);
+                    bool hudBlink = (hTick % 38) == 0;
+                    hudFrame = hudBlink ? Math.Min(3, totHudF - 1) : ((hTick / 3) % 4 switch { 0 => 0, 1 => 1, 2 => 2, _ => 1 });
+                }
+                DrawTextureRectRegion(hudPetSheet, iconDst, new Rect2(hudFrame * fw + fw * 0.08f, fh * 0.10f, fw * 0.84f, fh * 0.84f), iconMod);
             }
             else
             {
-                Texture2D? spTex = null;
-                if (petWincing)
-                {
-                    spTex = (firstSp.IsHealer || firstSp.LineId == "water_fairy") ? _texSpiritWaterHurtForms[evoIdx]
-                        : (firstSp.LineId == "stone_golem" ? _texSpiritStoneHurtForms[evoIdx] : _texSpiritMoonHurtForms[evoIdx]);
-                }
+                Texture2D? spTex = petWincing
+                    ? ((firstSp.IsHealer || firstSp.LineId == "water_fairy") ? _texSpiritWaterHurtForms[evoIdx]
+                        : (firstSp.LineId == "stone_golem" ? _texSpiritStoneHurtForms[evoIdx] : _texSpiritMoonHurtForms[evoIdx]))
+                    : null;
                 spTex ??= GetPetFormTexture(firstSp);
                 if (spTex != null)
                 {
@@ -8897,6 +11059,24 @@ public partial class MainGame : Node2D
     {
         if (_texWpDragonStaff != null && (item.GodPassiveId == "dragon_charge_rush" || item.Name.Contains("苍龙")))
             return _texWpDragonStaff;
+        if (item.Category == WeaponCategory.Bow)
+        {
+            return item.WeaponSubKind switch
+            {
+                1 => _texWpBowHawkeye ?? _texWpBowSwift,
+                2 => _texWpBowWarbow ?? _texWpBowSwift,
+                _ => _texWpBowSwift ?? _texWpBowHawkeye
+            };
+        }
+        if (item.Category == WeaponCategory.Arrow)
+        {
+            return item.WeaponSubKind switch
+            {
+                1 => _texWpArrowSerrated ?? _texWpArrowBodkin,
+                2 => _texWpArrowGale ?? _texWpArrowBodkin,
+                _ => _texWpArrowBodkin ?? _texWpArrowGale
+            };
+        }
         return GetWeaponTexture(item.Category, item.Rarity);
     }
 
@@ -8914,6 +11094,8 @@ public partial class MainGame : Node2D
         WeaponCategory.Staff => (EquipmentCatalog.GetRarityRank(rarity) >= 3 && _texWpStaffLegend != null) ? _texWpStaffLegend : _texWpStaff,
         WeaponCategory.Scythe => _texWpScythe ?? _texWpStaff,
         WeaponCategory.Banner => _texWpBanner ?? _texWpShield,
+        WeaponCategory.Bow => _texWpBowSwift ?? _texWpBowHawkeye,
+        WeaponCategory.Arrow => _texWpArrowBodkin ?? _texWpArrowGale,
         _ => _texWpSword
     };
 
@@ -8932,7 +11114,7 @@ public partial class MainGame : Node2D
         };
     }
 
-    private void DrawItemMiniIcon(ItemInstance item, Vector2 pos, float scale = 1f, float rotRad = 0f, bool gripPivot = false, Rarity? edgeGlowRarity = null, float edgeGlowPulse = 1f, bool flipH = false)
+    private void DrawItemMiniIcon(ItemInstance item, Vector2 pos, float scale = 1f, float rotRad = 0f, bool gripPivot = false, Rarity? edgeGlowRarity = null, float edgeGlowPulse = 1f, bool flipH = false, string? fusionLineId = null)
     {
         var (pri, acc, glow) = GetWeaponVisualPalette(item);
         Color dark = new Color("#1e1b2e");
@@ -8940,7 +11122,9 @@ public partial class MainGame : Node2D
 
         if (item.Slot == EquipSlot.Weapon)
         {
-            var tex = GetWeaponTexture(item);
+            Texture2D? tex = !string.IsNullOrEmpty(fusionLineId)
+                ? (GetFusionTransformedWeaponTexture(item.Category, fusionLineId) ?? GetWeaponTexture(item))
+                : GetWeaponTexture(item);
             if (tex != null)
             {
                 Vector2 tSz = tex.GetSize();
@@ -8958,27 +11142,42 @@ public partial class MainGame : Node2D
                     WeaponCategory.Shield => 22f,
                     WeaponCategory.Tome => 20f,
                     WeaponCategory.OrbFocus => 25f,
+                    WeaponCategory.Bow => 42f,
+                    WeaponCategory.Arrow => 28f,
                     _ => 30f
                 } * scale;
                 float drawW = targetH * (tSz.X / MathF.Max(1f, tSz.Y));
                 float drawH = targetH;
 
-                // Pivot at grip (~76% down) when held in hand, or centered when floating on ground / Shield / Tome
-                float pivotY = (gripPivot && item.Category is not (WeaponCategory.Shield or WeaponCategory.Tome or WeaponCategory.OrbFocus))
+                // Pivot at grip (~76% down) when held in hand, or centered when floating on ground / Shield / Tome / Bow
+                float pivotY = (gripPivot && item.Category is not (WeaponCategory.Shield or WeaponCategory.Tome or WeaponCategory.OrbFocus or WeaponCategory.Bow))
                     ? drawH * 0.78f
                     : drawH * 0.50f;
 
                 var xform = new Transform2D(rotRad, pos) * Transform2D.Identity.Scaled(new Vector2(flipH ? -1f : 1f, 1f));
                 DrawSetTransformMatrix(_activeWorldXf * xform);
 
-                // Keep crisp hand-drawn colors intact, adding subtle warm/violet/ice tint only when rarity diverges
+                // Keep crisp hand-drawn colors intact; during Royal Fusion, emit a bespoke breathing elemental silhouette halo!
                 Color mod = Colors.White;
-                if (item.Rarity == Rarity.Legend && item.Category != WeaponCategory.Greatsword)
+                if (!string.IsNullOrEmpty(fusionLineId))
+                {
+                    bool isDrgWp = fusionLineId == "frost_dragon";
+                    Color fCol = isDrgWp ? new Color(0.32f, 0.90f, 1.0f, 1f) : new Color(1.0f, 0.48f, 0.12f, 1f);
+                    float fRad = 1.85f * edgeGlowPulse;
+                    Color fGlow = new Color(fCol.R * 2.0f, fCol.G * 2.0f, fCol.B * 2.0f, 0.46f);
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float a = k * MathF.Tau / 6f;
+                        DrawTextureRect(tex, new Rect2(-drawW * 0.5f + MathF.Cos(a) * fRad, -pivotY + MathF.Sin(a) * fRad, drawW, drawH), false, fGlow);
+                    }
+                    mod = isDrgWp ? new Color(1.04f, 1.06f, 1.10f, 1f) : new Color(1.08f, 1.02f, 0.96f, 1f);
+                }
+                else if (item.Rarity == Rarity.Legend && item.Category != WeaponCategory.Greatsword)
                     mod = new Color(1.08f, 0.96f, 0.80f, 1f);
                 else if (item.Rarity == Rarity.Epic && item.Category != WeaponCategory.Tome)
                     mod = new Color(1.02f, 0.90f, 1.12f, 1f);
 
-                // Per-rarity luminous silhouette edge glow right around the weapon contour!
+                // Per-rarity luminous silhouette edge glow right around the weapon contour (ground loot)!
                 if (edgeGlowRarity.HasValue)
                 {
                     Rarity er = edgeGlowRarity.Value;
@@ -9013,7 +11212,9 @@ public partial class MainGame : Node2D
             EquipSlot.Cape   => _eqCape,
             EquipSlot.Boots  => item.ArmorClass == ArmorClass.Cloth ? (_eqBootsCloth ?? _eqBoots) : _eqBoots,
             EquipSlot.Necklace => _eqNecklace ?? _eqRing,
-            EquipSlot.Talisman => _eqTalisman ?? _eqRing,
+            EquipSlot.Talisman => (item.ClassReq == ClassRequirement.ArcherOnly || item.TemplateId.Contains("quiver"))
+                                ? (_texEqQuiver ?? _eqTalisman ?? _eqRing)
+                                : (_eqTalisman ?? _eqRing),
             _                  => _eqRing
         };
         if (eqTex != null)
@@ -9048,81 +11249,199 @@ public partial class MainGame : Node2D
                 "blood_shadow"    => new Color(1.12f, 0.78f, 0.82f, 1f),
                 "beast_sovereign" => new Color(0.84f, 1.08f, 0.86f, 1f),
                 "sky_knight"      => new Color(0.92f, 1.00f, 1.12f, 1f),
+                "wind_hunter"     => new Color(0.76f, 1.12f, 0.92f, 1f),
+                "sky_hawkeye"     => new Color(1.12f, 0.98f, 0.76f, 1f),
                 _                 => Colors.White
             };
             DrawTextureRect(eqTex, new Rect2(-drawW * 0.5f, -drawH * 0.5f, drawW, drawH), false, eqMod);
             DrawSetTransformMatrix(_activeWorldXf);
             return;
         }
-        DrawCircle(pos, 8f * scale, GetRarityColor(item.Rarity));
+        if (_texSoftRadialGlow != null)
+            DrawVfxCentered(_texSoftRadialGlow, pos, 18f * scale, 18f * scale, false, GetRarityColor(item.Rarity));
     }
 
-    private void DrawEquippedWeaponOverlay(PlayerEntity p, Vector2 heroFoot, int frameIdx, bool flipH, float tiltRad, float animT)
+    private void DrawEquippedWeaponOverlay(PlayerEntity p, Vector2 heroFoot, int frameIdx, bool flipH, float tiltRad, float animT, bool isGroundLoco = false, float gaitCycle01 = 0f)
     {
         var lo = p.Loadouts[p.ActiveLoadoutIndex];
-        ItemInstance? mainItem = lo.IsTwoHanded
-            ? _world.SharedInventory.FirstOrDefault(x => x.Uuid == lo.TwoHandUuid)
-            : _world.SharedInventory.FirstOrDefault(x => x.Uuid == lo.RightHandUuid);
-        ItemInstance? offItem = lo.IsTwoHanded
-            ? null
-            : _world.SharedInventory.FirstOrDefault(x => x.Uuid == lo.LeftHandUuid);
+        ItemInstance? mainItem = FindBagItemByUuid(lo.IsTwoHanded ? lo.TwoHandUuid : lo.RightHandUuid);
+        ItemInstance? offItem = lo.IsTwoHanded ? null : FindBagItemByUuid(lo.LeftHandUuid);
 
         float dir = flipH ? -1f : 1f;
         float shimmer = 0.72f + 0.28f * MathF.Sin(animT * 1.8f);
+        string? activeFusionLine = (p.IsFusionArmorVisible && (p.FusionPetLineId == "frost_dragon" || p.FusionPetLineId == "flame_tiger"))
+            ? p.FusionPetLineId
+            : null;
+        float fusionWpScale = activeFusionLine != null ? 1.10f : 1.0f;
+        float fusionPulse = 0.88f + 0.18f * MathF.Sin(animT * 3.2f);
+
+        // Dedicated Left-Bow + Right-Arrow dual-slot rendering for 追风神箭手 (PlayerClass.Archer)!
+        if (p.Class == PlayerClass.Archer)
+        {
+            int arRunT = _world.GetRunAttackTicks(p.PlayerIndex);
+            float swingWave = isGroundLoco ? MathF.Cos(gaitCycle01 * MathF.Tau) : 0f;
+            if (offItem != null)
+            {
+                // Left-Hand Bow: held in forward outstretched hand when shooting; slung cleanly across back shoulder during double-fist ground smash so both fists stay unobstructed!
+                Vector2 bowLocal;
+                float bowAng;
+                if (arRunT > 0)
+                {
+                    bowLocal = new Vector2(-9.5f, -26.5f);
+                    bowAng = -0.54f;
+                }
+                else if (isGroundLoco)
+                {
+                    bool spr = p.IsSprinting;
+                    bowLocal = new Vector2((spr ? 13.5f : 12.0f) + swingWave * 1.2f, (spr ? -24.5f : -23.5f) - MathF.Abs(swingWave) * 0.7f);
+                    bowAng = (spr ? 0.16f : 0.06f) - swingWave * 0.06f;
+                }
+                else
+                {
+                    (bowLocal, bowAng) = frameIdx switch
+                    {
+                        2 => (new Vector2(14f, -26f), -0.06f),
+                        3 => (new Vector2(14f, -25f), -0.04f),
+                        4 => (new Vector2(16f, -25f), 0.02f),
+                        5 => (new Vector2(12f, -32f), -0.72f), // Mid-air skyward shot (万箭天穹落)!
+                        _ => (new Vector2(12f, -23f), 0.08f)
+                    };
+                }
+                Vector2 bPos = heroFoot + new Vector2(bowLocal.X * dir, bowLocal.Y);
+                float bRot = flipH ? (-bowAng + tiltRad) : (bowAng + tiltRad);
+                DrawItemMiniIcon(offItem, bPos, 1.02f * fusionWpScale, bRot, gripPivot: false, edgeGlowPulse: fusionPulse, flipH: flipH, fusionLineId: activeFusionLine);
+
+                // Right-Hand Arrow nocked along the bow aim axis (stays centered even on -0.72 rad skyward shot; hidden during double-fist smash!)
+                if (mainItem != null && arRunT <= 0)
+                {
+                    float nockPull = frameIdx == 3 ? -3.5f : (frameIdx == 4 ? 2.5f : 0f);
+                    Vector2 aimDir = new(MathF.Cos(bowAng) * dir, MathF.Sin(bowAng));
+                    Vector2 aPos = bPos + aimDir * (3.0f + nockPull);
+                    float aLocalAng = (MathF.PI * 0.5f) + bowAng;
+                    float aRot = flipH ? (-aLocalAng + tiltRad) : (aLocalAng + tiltRad);
+                    bool fourthReady = p.OnGround && _world.GetArcherGroundShotStep(p.PlayerIndex) >= 3;
+                    DrawItemMiniIcon(mainItem, aPos, (fourthReady ? 1.02f : 0.94f) * fusionWpScale, aRot, gripPivot: false, edgeGlowPulse: fourthReady ? 1.15f : fusionPulse, flipH: false, fusionLineId: activeFusionLine);
+                    if (fourthReady && _texSoftRadialGlow != null)
+                    {
+                        Color rdyCol = activeFusionLine == "frost_dragon" ? new Color(0.45f, 0.92f, 1f, 0.55f * shimmer)
+                            : (activeFusionLine == "flame_tiger" ? new Color(1f, 0.48f, 0.14f, 0.58f * shimmer) : new Color(0.42f, 0.98f, 0.72f, 0.55f * shimmer));
+                        DrawVfxCentered(_texSoftRadialGlow, aPos + aimDir * 8.5f, 22f, 16f, false, rdyCol);
+                    }
+                }
+            }
+            else if (mainItem != null && arRunT <= 0)
+            {
+                // Bowless + Has Arrow: wields the arrow like a dagger in right hand for fast close-combat stabs!
+                Vector2 dgLocal;
+                float dgAng;
+                if (isGroundLoco)
+                {
+                    bool spr = p.IsSprinting;
+                    dgLocal = new Vector2((spr ? 12.0f : 10.5f) + swingWave * 1.2f, (spr ? -21.0f : -18.5f));
+                    dgAng = (spr ? 0.68f : 0.74f) - swingWave * 0.08f;
+                }
+                else
+                {
+                    (dgLocal, dgAng) = frameIdx switch
+                    {
+                        2 => (new Vector2(12f, -22f), 0.62f),
+                        3 => (new Vector2(-11f, -28f), -0.35f),
+                        4 => (new Vector2(19f, -24f), 1.38f),
+                        _ => (new Vector2(11f, -19f), 0.72f)
+                    };
+                }
+                Vector2 dPos = heroFoot + new Vector2(dgLocal.X * dir, dgLocal.Y);
+                float dRot = flipH ? (-dgAng + tiltRad) : (dgAng + tiltRad);
+                DrawItemMiniIcon(mainItem, dPos, 1.02f * fusionWpScale, dRot, gripPivot: true, edgeGlowPulse: fusionPulse, flipH: false, fusionLineId: activeFusionLine);
+            }
+            return;
+        }
 
         // 1. Main-Hand or Two-Handed Weapon anchored accurately to each of the 5 animation frames!
         if (mainItem != null)
         {
             Vector2 localOff;
             float baseAng;
+            int smRunT = _world.GetRunAttackTicks(p.PlayerIndex);
+            bool effGroundLoco = isGroundLoco && smRunT <= 0;
+            float swingWave = effGroundLoco ? MathF.Cos(gaitCycle01 * MathF.Tau) : 0f;
             if (p.Class == PlayerClass.Swordsman)
             {
-                (localOff, baseAng) = frameIdx switch
+                if (effGroundLoco)
                 {
-                    1 => (new Vector2(11f, -18f), 0.72f),
-                    2 => (new Vector2(13f, -24f), 0.56f),
-                    3 => (new Vector2(-15f, -34f), -0.48f),
-                    4 => (new Vector2(21f, -26f), 1.24f),
-                    5 => (new Vector2(10f, -19f), 0.56f),
-                    _ => (new Vector2(11f, -18f), 0.62f)
-                };
+                    bool spr = p.IsSprinting;
+                    localOff = new Vector2((spr ? 13.0f : 11.2f) + swingWave * (spr ? 1.8f : 1.0f), (spr ? -22.5f : -18.5f) - MathF.Abs(swingWave) * 0.8f);
+                    baseAng = (spr ? 0.58f : 0.68f) - swingWave * (spr ? 0.13f : 0.07f);
+                }
+                else
+                {
+                    (localOff, baseAng) = frameIdx switch
+                    {
+                        1 => (new Vector2(11f, -18f), 0.72f),
+                        2 => (new Vector2(13f, -24f), 0.56f),
+                        3 => (new Vector2(-15f, -34f), -0.48f),
+                        4 => (new Vector2(21f, -26f), 1.24f),
+                        5 => (new Vector2(10f, -19f), 0.56f),
+                        _ => (new Vector2(11f, -18f), 0.62f)
+                    };
+                }
             }
             else
             {
-                (localOff, baseAng) = frameIdx switch
+                if (effGroundLoco)
                 {
-                    1 => (new Vector2(10f, -18f), 0.62f),
-                    2 => (new Vector2(12f, -21f), 0.48f),
-                    3 => (new Vector2(-15f, -28f), -0.42f),
-                    4 => (new Vector2(18f, -24f), 1.18f),
-                    5 => (new Vector2(9f, -18f), 0.50f),
-                    _ => (new Vector2(8f, -16f), 0.54f)
-                };
+                    bool spr = p.IsSprinting;
+                    localOff = new Vector2((spr ? 11.2f : 10.0f) + swingWave * (spr ? 1.4f : 0.8f), (spr ? -19.2f : -18.0f) - MathF.Abs(swingWave) * 0.6f);
+                    baseAng = (spr ? 0.54f : 0.60f) - swingWave * (spr ? 0.10f : 0.06f);
+                }
+                else
+                {
+                    (localOff, baseAng) = frameIdx switch
+                    {
+                        1 => (new Vector2(10f, -18f), 0.62f),
+                        2 => (new Vector2(12f, -21f), 0.48f),
+                        3 => (new Vector2(-15f, -28f), -0.42f),
+                        4 => (new Vector2(18f, -24f), 1.18f),
+                        5 => (new Vector2(9f, -18f), 0.50f),
+                        _ => (new Vector2(8f, -16f), 0.54f)
+                    };
+                }
             }
 
             Vector2 wPos = heroFoot + new Vector2(localOff.X * dir, localOff.Y);
-            bool isDragonStaffArt = mainItem.GodPassiveId == "dragon_charge_rush" || mainItem.Name.Contains("苍龙");
+            bool isDragonStaffArt = activeFusionLine == null && (mainItem.GodPassiveId == "dragon_charge_rush" || mainItem.Name.Contains("苍龙"));
             float artAngOff = isDragonStaffArt ? -0.785f : 0f;
             float wRot = flipH ? (-(baseAng + artAngOff) + tiltRad) : ((baseAng + artAngOff) + tiltRad);
             float glintRot = flipH ? (-baseAng + tiltRad) : (baseAng + tiltRad);
-            float wScale = mainItem.HandType == HandType.TwoHand ? 1.18f : 1.00f;
+            float wScale = (mainItem.HandType == HandType.TwoHand ? 1.18f : 1.00f) * fusionWpScale;
             bool asymFlip = flipH && (isDragonStaffArt || mainItem.Category is WeaponCategory.Scythe or WeaponCategory.Banner or WeaponCategory.DualBlades or WeaponCategory.Dagger);
 
-            DrawItemMiniIcon(mainItem, wPos, wScale, wRot, gripPivot: true, flipH: asymFlip);
+            DrawItemMiniIcon(mainItem, wPos, wScale, wRot, gripPivot: true, edgeGlowPulse: fusionPulse, flipH: asymFlip, fusionLineId: activeFusionLine);
             // In-world DualBlades visibly wields a synchronized 2nd blade in the off-hand during idle, run & attack!
             if (mainItem.Category == WeaponCategory.DualBlades)
             {
-                (Vector2 offBLocal, float offBAng) = frameIdx switch
+                Vector2 offBLocal;
+                float offBAng;
+                if (effGroundLoco)
                 {
-                    1 => (new Vector2(-11f, -18f), -0.64f),
-                    2 => (new Vector2(-13f, -20f), -0.52f),
-                    3 => (new Vector2(14f, -28f), 0.44f),
-                    4 => (new Vector2(-18f, -24f), -1.16f),
-                    _ => (new Vector2(-10f, -17f), -0.58f)
-                };
+                    bool spr = p.IsSprinting;
+                    offBLocal = new Vector2((spr ? -12.5f : -10.8f) - swingWave * (spr ? 1.5f : 0.9f), (spr ? -20.0f : -17.8f) - MathF.Abs(swingWave) * 0.6f);
+                    offBAng = (spr ? -0.54f : -0.62f) + swingWave * (spr ? 0.11f : 0.06f);
+                }
+                else
+                {
+                    (offBLocal, offBAng) = frameIdx switch
+                    {
+                        1 => (new Vector2(-11f, -18f), -0.64f),
+                        2 => (new Vector2(-13f, -20f), -0.52f),
+                        3 => (new Vector2(14f, -28f), 0.44f),
+                        4 => (new Vector2(-18f, -24f), -1.16f),
+                        _ => (new Vector2(-10f, -17f), -0.58f)
+                    };
+                }
                 Vector2 b2Pos = heroFoot + new Vector2(offBLocal.X * dir, offBLocal.Y);
                 float b2Rot = flipH ? (-offBAng + tiltRad) : (offBAng + tiltRad);
-                DrawItemMiniIcon(mainItem, b2Pos, 1.06f, b2Rot, gripPivot: true, flipH: !flipH);
+                DrawItemMiniIcon(mainItem, b2Pos, 1.06f * fusionWpScale, b2Rot, gripPivot: true, edgeGlowPulse: fusionPulse, flipH: !flipH, fusionLineId: activeFusionLine);
             }
             // Restrained blade-edge enhancement glint (zero circular blobs or light pollution)
             if (mainItem.EnhanceLevel >= 5 || mainItem.Rarity >= Rarity.Legend)
@@ -9180,8 +11499,8 @@ public partial class MainGame : Node2D
                 offAng = (flipH ? 0.08f : -0.08f) + MathF.Sin(animT * 2.2f) * 0.06f;
             }
             Vector2 oPos = heroFoot + new Vector2(offLocal.X * dir, offLocal.Y);
-            float offScale = offItem.Category == WeaponCategory.Banner ? 1.12f : (offItem.Category == WeaponCategory.Shield ? 1.00f : 0.95f);
-            DrawItemMiniIcon(offItem, oPos, offScale, offAng, gripPivot: offItem.Category == WeaponCategory.Sword, flipH: flipH && offItem.Category == WeaponCategory.Banner);
+            float offScale = (offItem.Category == WeaponCategory.Banner ? 1.12f : (offItem.Category == WeaponCategory.Shield ? 1.00f : 0.95f)) * fusionWpScale;
+            DrawItemMiniIcon(offItem, oPos, offScale, offAng + tiltRad, gripPivot: offItem.Category == WeaponCategory.Sword, edgeGlowPulse: fusionPulse, flipH: flipH && offItem.Category == WeaponCategory.Banner, fusionLineId: activeFusionLine);
         }
     }
 
@@ -9233,9 +11552,9 @@ public partial class MainGame : Node2D
             DrawRoundedWarmPanel(panel, new Color(0.18f, 0.09f, 0.06f, 0.97f), new Color("#d9a94e"));
         }
         DrawStringShadow(new Vector2(450f, 228f), "全员阵亡 · 挑战失败", 20, new Color("#fef08a"), HorizontalAlignment.Center, 380f);
-        Rect2 failCloseR = new(854f, 222f, 40f, 40f);
-        if (failCloseR.HasPoint(_mousePos))
-            DrawArc(failCloseR.GetCenter(), 18f, 0f, MathF.Tau, 22, new Color(1f, 0.92f, 0.48f, 0.88f), 2.0f);
+        Rect2 failCloseR = GetModalRubyCloseRect(panel);
+        if (failCloseR.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, failCloseR.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
         DrawString(_font, new Vector2(436f, 326f), "全员力竭阵亡（未携带或未就绪复活药水）", HorizontalAlignment.Center, 408f, 15, new Color("#7f1d1d"));
         DrawString(_font, new Vector2(436f, 358f), "（可在顶部「设」设置面板中随时开启无限复活）", HorizontalAlignment.Center, 408f, 12, new Color("#5c3317"));
         DrawCarvedWoodButton(BtnFailRetryRect, "重开本关 [Enter]", true);
@@ -9264,8 +11583,9 @@ public partial class MainGame : Node2D
         DrawString(_font, new Vector2(512f, 126f), "冒险王之神兵传奇", HorizontalAlignment.Center, 260f, 30, new Color("#5c1d06"));
         DrawString(_font, new Vector2(510f, 124f), "冒险王之神兵传奇", HorizontalAlignment.Center, 260f, 30, new Color("#fef3c7"));
 
-        // Left & Right Hand-Painted Arched Pedestals for Swordsman & Mage
-        DrawClassCard(146f, 206f, PlayerClass.Swordsman, _sheetSwordsman, "疾风剑圣", "单手剑盾 / 双手巨剑", "重斩 · 旋风斩 · 突刺 · 大地崩坏");
+        // 3 Symmetric Arched Hero Pedestals: Swordsman (Left 146) · Divine Archer (Center 490) · Astral Mage (Right 834)
+        DrawClassCard(146f, 206f, PlayerClass.Swordsman, _sheetSwordsman, "疾风剑圣", "单手剑盾 / 双手巨剑", "重斩 · 旋风斩 · 突刺 · 崩山裂地斩");
+        DrawClassCard(490f, 206f, PlayerClass.Archer, _sheetArcher ?? _sheetSwordsman, "追风神箭手", "左手长弓 / 右手箭矢", "穿云箭 · 猎鹰风卷 · 幻羽瞬步 · 万箭天穹");
         DrawClassCard(834f, 206f, PlayerClass.Mage, _sheetMage, "星灵法师", "短杖魔典 / 虚空法杖", "地突 · 豪火柱 · 闪现 · 星轮");
 
         // Bottom Carved Bronze Center Plaque: keep 1P/2P toggle anchored over the painted bronze plaque (526,608,228,34)!
@@ -9278,7 +11598,7 @@ public partial class MainGame : Node2D
         if (_coopMode)
         {
             Rect2 p2Rect = GetTitleP2ClassRect();
-            string p2Label = _selectedP2Class == PlayerClass.Mage ? "2P职业：星灵法师 ⇄" : "2P职业：疾风剑圣 ⇄";
+            string p2Label = $"2P职业：{GetClassDisplayName(_selectedP2Class)} ⇄";
             DrawCarvedWoodButton(p2Rect, p2Label, true);
         }
 
@@ -9323,7 +11643,7 @@ public partial class MainGame : Node2D
         if (_mode != ScreenMode.Playing)
         {
             // Seat modal toasts cleanly along the bottom margin so they never overlap map landmarks or stage hover tooltips!
-            ty = _mode == ScreenMode.WorldMapModal ? 676f : 648f;
+            ty = _mode == ScreenMode.WorldMapModal ? 676f : (_mode == ScreenMode.ForgeModal ? 682f : 648f);
         }
         else if (_settingsMenuOpen)
         {
@@ -9349,6 +11669,18 @@ public partial class MainGame : Node2D
         float centerX = x + 150f;
         float pedY = y + 324f;
         float pulse = 0.78f + 0.22f * MathF.Sin(Time.GetTicksMsec() * 0.006f);
+
+        // Center 3rd Class Card sits between the two baked background stone arches: frame with sculpted mahogany & warm parchment plaque!
+        if (cls == PlayerClass.Archer)
+        {
+            Rect2 outerArch = new(x + 10f, y + 62f, 280f, 334f);
+            Rect2 innerParch = new(x + 22f, y + 74f, 256f, 276f);
+            Rect2 stoneBase = new(x + 16f, y + 344f, 268f, 48f);
+            DrawNineSliceTexture(_texUiDarkWoodPlaque, outerArch, 38f, 18f, sel ? new Color(1.10f, 1.04f, 0.94f, 0.98f) : new Color(0.95f, 0.90f, 0.84f, 0.95f));
+            DrawNineSliceTexture(_texUiParchmentCard, innerParch, 34f, 14f, sel ? Colors.White : new Color(0.94f, 0.90f, 0.84f, 0.96f));
+            DrawThreeSliceHoriz(sel ? _texUiBtnGold : _texUiBtnDark, stoneBase, 36f, 14f);
+            DrawPerspectiveEllipseFilled(new Vector2(centerX, pedY + 4f), 68f, 17f, new Color(1f, 0.84f, 0.30f, 0.28f));
+        }
 
         // Hand-painted golden lotus & soft halo pedestal when this class is selected (zero code rings)
         if (sel)
@@ -9457,52 +11789,7 @@ public partial class MainGame : Node2D
         }
     }
 
-    private void DrawQuickAccessToolbar()
-    {
-        // Compact carved-walnut quick-menu bar tucked beneath the top-right Minimap,
-        // keeping the entire bottom HUD strip 100% dedicated to [1P技能栏 | 物品栏 | 2P技能栏]!
-        var sp = _world.Players.Count > 0
-            ? (_world.Players[0].ActiveSpirit ?? (_world.Players.Count > 1 ? _world.Players[1].ActiveSpirit : null))
-            : null;
-        string petKey = _input.GetKeyLabel("p1_sp_switch");
-        Rect2 r0 = GetQuickDockTileRect(0);
-        Rect2 r5 = GetQuickDockTileRect(5);
-        Rect2 tray = new(r0.Position.X - 6f, r0.Position.Y - 5f, (r5.End.X - r0.Position.X) + 12f, r0.Size.Y + 10f);
-        DrawNineSliceTexture(_texUiDarkWoodPlaque, tray, 32f, 10f, new Color(1f, 1f, 1f, 0.94f));
-        DrawDockTile(r0,                       "商店", "O",    _iconHudShop ?? _texWpBanner);
-        DrawDockTile(GetQuickDockTileRect(1),  "背包", "B",    _eqArmor);
-        Texture2D? petDockIcon = GetPetFormTexture(sp) ?? (_world.SharedOwnedSpirits.Count > 0 ? GetPetFormTexture(_world.SharedOwnedSpirits[0]) : (_texSpiritMoonForms[0] ?? _texSpiritMoon));
-        DrawDockTile(GetQuickDockTileRect(2),  "宠物", petKey, petDockIcon);
-        DrawDockTile(GetQuickDockTileRect(3),  "地图", "G",    _iconHudMap);
-        DrawDockTile(GetQuickDockTileRect(4),  "按键", "",     _iconHudKeys);
-        DrawDockTile(r5,                       "读档", "F9",   _iconHudSave);
-    }
-
-    private void DrawDockTile(Rect2 rect, string label, string keyBadge, Texture2D? icon)
-    {
-        bool hov = rect.HasPoint(_mousePos);
-        if (_texUiSlotCell != null)
-            DrawTextureRect(_texUiSlotCell, rect, false, hov ? new Color(1.16f, 1.12f, 1.04f, 1f) : Colors.White);
-        else
-            DrawChamferedPlaque(rect, 5f, new Color(0.20f, 0.12f, 0.06f, 0.94f));
-        if (hov)
-            DrawChamferedOutline(rect, 5f, new Color("#fde047"), 1.4f);
-
-        float iconSz = MathF.Min(24f, rect.Size.X - 16f);
-        if (icon != null)
-            DrawTextureRect(icon, new Rect2(rect.Position.X + (rect.Size.X - iconSz) * 0.5f, rect.Position.Y + 3f, iconSz, iconSz), false);
-
-        if (!string.IsNullOrEmpty(keyBadge))
-        {
-            float pw = keyBadge.Length > 1 ? 16f : 12f;
-            Rect2 pill = new(rect.End.X - pw - 2f, rect.Position.Y + 2f, pw, 11.5f);
-            DrawChamferedPlaque(pill, 2.5f, new Color(0.16f, 0.08f, 0.03f, 0.92f));
-            DrawChamferedOutline(pill, 2.5f, new Color("#c89b4b"), 0.8f);
-            DrawString(_font, new Vector2(pill.Position.X, pill.Position.Y + 9.2f), keyBadge, HorizontalAlignment.Center, pill.Size.X, 7, new Color("#fef08a"));
-        }
-
-        DrawStringShadow(new Vector2(rect.Position.X, rect.End.Y - 4.5f), label, 9, new Color("#fef3c7"), HorizontalAlignment.Center, rect.Size.X);
-    }
+    // Legacy top-right DrawQuickAccessToolbar & DrawDockTile replaced by DrawBottomRightSystemMedallionDock in MainGame.GuideAndDock.cs
 
     private void DrawItemUiIcon(ItemInstance item, Vector2 center, float boxSize, Color? modulate = null)
     {
@@ -9517,7 +11804,9 @@ public partial class MainGame : Node2D
                 EquipSlot.Cape   => _eqCape,
                 EquipSlot.Boots  => item.ArmorClass == ArmorClass.Cloth ? (_eqBootsCloth ?? _eqBoots) : _eqBoots,
                 EquipSlot.Necklace => _eqNecklace ?? _eqRing,
-                EquipSlot.Talisman => _eqTalisman ?? _eqRing,
+                EquipSlot.Talisman => (item.ClassReq == ClassRequirement.ArcherOnly || item.TemplateId.Contains("quiver"))
+                                    ? (_texEqQuiver ?? _eqTalisman ?? _eqRing)
+                                    : (_eqTalisman ?? _eqRing),
                 _                  => _eqRing
             };
         if (tex == null)
@@ -9708,14 +11997,15 @@ public partial class MainGame : Node2D
         // Row 0: 装备 / 卸下
         if (GetCtxMenuItemRect(0).HasPoint(mp))
         {
+            bool ctxActionOk = false;
             if (_ctxMenuFromPaperDoll)
             {
                 var res = _world.UnequipSlot(_ctxMenuPlayerIdx, _ctxMenuSlot, _ctxMenuIsLeft);
                 _bagMessage = res.Message;
+                ctxActionOk = res.Ok;
             }
             else if (isEq)
             {
-                // Find which player & slot holds it and unequip
                 bool unequipped = false;
                 for (int pi = 0; pi < _world.Players.Count && !unequipped; pi++)
                 {
@@ -9724,7 +12014,9 @@ public partial class MainGame : Node2D
                         var eq = GetEquippedItemInSlot(pi, sl, isL);
                         if (eq?.Uuid == item.Uuid)
                         {
-                            _bagMessage = _world.UnequipSlot(pi, sl, isL).Message;
+                            var uRes = _world.UnequipSlot(pi, sl, isL);
+                            _bagMessage = uRes.Message;
+                            ctxActionOk = uRes.Ok;
                             unequipped = true;
                             break;
                         }
@@ -9735,6 +12027,7 @@ public partial class MainGame : Node2D
                         {
                             _bagMessage = "共享背包已满，请先整理或扩容槽位后再卸下备用武器";
                             unequipped = true;
+                            ctxActionOk = false;
                         }
                         else
                         {
@@ -9746,12 +12039,14 @@ public partial class MainGame : Node2D
                                     pl.Loadouts[li].RightHandUuid = null;
                                     _bagMessage = $"已从 {pi + 1}P 备用方案 {li + 1} 卸下【{item.Name}】";
                                     unequipped = true;
+                                    ctxActionOk = true;
                                 }
                                 else if (pl.Loadouts[li].LeftHandUuid == item.Uuid)
                                 {
                                     pl.Loadouts[li].LeftHandUuid = null;
                                     _bagMessage = $"已从 {pi + 1}P 备用方案 {li + 1} 卸下【{item.Name}】";
                                     unequipped = true;
+                                    ctxActionOk = true;
                                 }
                                 else if (pl.Loadouts[li].TwoHandUuid == item.Uuid)
                                 {
@@ -9759,9 +12054,10 @@ public partial class MainGame : Node2D
                                     pl.Loadouts[li].IsTwoHanded = false;
                                     _bagMessage = $"已从 {pi + 1}P 备用方案 {li + 1} 卸下【{item.Name}】";
                                     unequipped = true;
+                                    ctxActionOk = true;
                                 }
                             }
-                            if (unequipped) _world.RecalcAllPlayerVitals();
+                            if (ctxActionOk) _world.RecalcAllPlayerVitals();
                         }
                     }
                 }
@@ -9773,6 +12069,7 @@ public partial class MainGame : Node2D
                 if (!ctxWear.CanWear)
                 {
                     _bagMessage = $"【{item.Name}】{ctxWear.DetailReason}";
+                    ShowToast(_bagMessage, new Color("#fca5a5"));
                     _ctxMenuItemUuid = null;
                     PlaySfx("forge_fail", 0f, -5f, 0);
                     QueueRedraw();
@@ -9780,10 +12077,19 @@ public partial class MainGame : Node2D
                 }
                 var res = _world.EquipFromSharedBag(_ctxMenuPlayerIdx, item.Uuid, item.Slot, item.IsOffHandOnly);
                 _bagMessage = res.Message;
+                ctxActionOk = res.Ok;
             }
-            MarkAutoSaveDirty();
+            if (ctxActionOk)
+            {
+                MarkAutoSaveDirty();
+                PlaySfx("ui_click", 0f, -4f, 0);
+            }
+            else
+            {
+                ShowToast(_bagMessage, new Color("#fca5a5"));
+                PlaySfx("forge_fail", 0f, -5f, 0);
+            }
             _ctxMenuItemUuid = null;
-            PlaySfx("ui_click", 0f, -4f, 0);
             UpdateHoverItem();
             QueueRedraw();
             return true;
@@ -10013,8 +12319,8 @@ public partial class MainGame : Node2D
 
         // Title seated directly on the painted crimson silk ribbon banner; ruby close seal uses painted art + hover ring!
         DrawStringShadow(new Vector2(440f, 184f), $"装备重置 · {item.Name}", 18, new Color("#fef08a"), HorizontalAlignment.Center, 400f);
-        if (BtnResetCloseRect.HasPoint(_mousePos))
-            DrawArc(BtnResetCloseRect.GetCenter(), 20f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.90f), 2.2f);
+        if (BtnResetCloseRect.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, BtnResetCloseRect.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
         DrawString(_font, new Vector2(414f, 249f), "两种重置模式相互独立，可单选或同时勾选：", HorizontalAlignment.Left, -1, 12, new Color("#5c3317"));
 
@@ -10131,10 +12437,10 @@ public partial class MainGame : Node2D
             DrawTextureRect(_texUiForgePanel, new Rect2(ForgePanelPos, ForgePanelSize), false);
         }
 
-        // Top crimson winged ribbon title & subtle hover ring over painted ruby close medallion
+        // Top crimson winged ribbon title & soft radial hover glow over painted ruby close medallion
         DrawStringShadow(new Vector2(440f, 104f), "铁匠铺 · 神兵强化", 24, new Color("#fef08a"), HorizontalAlignment.Center, 400f);
-        if (BtnForgeCloseRect.HasPoint(_mousePos) && _resetModalItemUuid == null)
-            DrawArc(BtnForgeCloseRect.GetCenter(), 27f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.88f), 2.2f);
+        if (BtnForgeCloseRect.HasPoint(_mousePos) && _resetModalItemUuid == null && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, BtnForgeCloseRect.Grow(2f), false, new Color(1f, 0.92f, 0.48f, 0.46f));
 
         var target = GetForgeTargetItem();
         float pulse = 0.82f + 0.18f * MathF.Sin(Time.GetTicksMsec() * 0.006f);
@@ -10216,6 +12522,8 @@ public partial class MainGame : Node2D
             for (int ci = 0; ci < 4; ci++)
             {
                 Vector2 cc = ForgeCrystalCenters[ci];
+                if (_resetModalItemUuid == null && _mousePos.DistanceTo(cc) <= ForgeCrystalSocketRadius && _texSoftRadialGlow != null)
+                    DrawTextureRect(_texSoftRadialGlow, new Rect2(cc.X - 36f, cc.Y - 36f, 72f, 72f), false, new Color(1f, 0.90f, 0.42f, 0.34f));
                 bool filled = ci < usedCrystals;
                 bool hasEnough = ci < crystalStock;
                 if (filled && hasEnough)
@@ -10272,11 +12580,43 @@ public partial class MainGame : Node2D
                 DrawString(_font, new Vector2(714f, 274f), prevTitle, HorizontalAlignment.Left, -1, 11, new Color("#78350f"));
 
                 float sy = 291f;
-                if (target.Atk > 0)
+                if (target.Category == WeaponCategory.Bow)
+                {
+                    var nxtBow = ForgeAndEconomyService.PreviewNextBowStats(target);
+                    DrawString(_font, new Vector2(716f, sy), $"射击速度：{target.AttackSpeed:0.00}", HorizontalAlignment.Left, -1, 10, new Color("#451a03"));
+                    if (target.EnhanceLevel < 10) DrawString(_font, new Vector2(842f, sy), $"→  {nxtBow.AttackSpeed:0.00} (+{MathF.Max(0f, nxtBow.AttackSpeed - target.AttackSpeed):0.00})", HorizontalAlignment.Left, -1, 10, new Color("#15803d"));
+                    sy += 13.5f;
+                    int curRngPct = (int)MathF.Round(target.BowRangeBonus * 100f);
+                    int nxtRngPct = (int)MathF.Round(nxtBow.BowRangeBonus * 100f);
+                    DrawString(_font, new Vector2(716f, sy), $"攻击射程：+{curRngPct}%", HorizontalAlignment.Left, -1, 10, new Color("#451a03"));
+                    if (target.EnhanceLevel < 10) DrawString(_font, new Vector2(842f, sy), $"→  +{nxtRngPct}% (+{Math.Max(0, nxtRngPct - curRngPct)}%)", HorizontalAlignment.Left, -1, 10, new Color("#15803d"));
+                    sy += 13.5f;
+                    int curCrtPct = (int)MathF.Round(target.Crit * 100f);
+                    int nxtCrtPct = (int)MathF.Round(nxtBow.Crit * 100f);
+                    DrawString(_font, new Vector2(716f, sy), $"暴击几率：+{curCrtPct}%", HorizontalAlignment.Left, -1, 10, new Color("#451a03"));
+                    if (target.EnhanceLevel < 10) DrawString(_font, new Vector2(842f, sy), $"→  +{nxtCrtPct}% (+{Math.Max(0, nxtCrtPct - curCrtPct)}%)", HorizontalAlignment.Left, -1, 10, new Color("#15803d"));
+                    sy += 13.5f;
+                    DrawString(_font, new Vector2(716f, sy), $"物理攻击：{(int)target.Atk}", HorizontalAlignment.Left, -1, 10, new Color("#451a03"));
+                    if (target.EnhanceLevel < 10) DrawString(_font, new Vector2(842f, sy), $"→  {(int)nxt.Atk} (+{Math.Max(0, (int)(nxt.Atk - target.Atk))})", HorizontalAlignment.Left, -1, 10, new Color("#15803d"));
+                    sy += 13.5f;
+                }
+                else if (target.Atk > 0)
                 {
                     DrawString(_font, new Vector2(716f, sy), $"物理攻击：{(int)target.Atk}", HorizontalAlignment.Left, -1, 11, new Color("#451a03"));
                     if (target.EnhanceLevel < 10) DrawString(_font, new Vector2(842f, sy), $"→  {(int)nxt.Atk} (+{(int)(nxt.Atk - target.Atk)})", HorizontalAlignment.Left, -1, 11, new Color("#15803d"));
                     sy += 15.5f;
+                    if (target.Category == WeaponCategory.Arrow)
+                    {
+                        int nxtPierce = ForgeAndEconomyService.PreviewNextArrowPierce(target);
+                        DrawString(_font, new Vector2(716f, sy), $"箭矢穿透：+{target.ArrowPierce}", HorizontalAlignment.Left, -1, 11, new Color("#451a03"));
+                        if (target.EnhanceLevel < 10)
+                        {
+                            int dp = Math.Max(0, nxtPierce - target.ArrowPierce);
+                            string pHint = dp > 0 ? $"→  +{nxtPierce} (+{dp})" : $"→  +{nxtPierce} (+3/+6/+9进阶)";
+                            DrawString(_font, new Vector2(842f, sy), pHint, HorizontalAlignment.Left, -1, 10, dp > 0 ? new Color("#15803d") : new Color("#92400e"));
+                        }
+                        sy += 15.5f;
+                    }
                 }
                 if (target.Mag > 0)
                 {
@@ -10300,6 +12640,13 @@ public partial class MainGame : Node2D
                 {
                     DrawString(_font, new Vector2(716f, sy), $"最大魔法：{(int)target.BonusMp}", HorizontalAlignment.Left, -1, 11, new Color("#451a03"));
                     if (target.EnhanceLevel < 10) DrawString(_font, new Vector2(842f, sy), $"→  {(int)nxt.Mp} (+{(int)(nxt.Mp - target.BonusMp)})", HorizontalAlignment.Left, -1, 11, new Color("#15803d"));
+                    sy += 15.5f;
+                }
+                if (target.Slot == EquipSlot.Talisman && target.ClassReq == ClassRequirement.ArcherOnly && target.BowRangeBonus > 0f && sy <= 338f)
+                {
+                    float nxtQRng = ForgeAndEconomyService.PreviewNextQuiverRangeBonus(target);
+                    DrawString(_font, new Vector2(716f, sy), $"攻击射程：+{target.BowRangeBonus * 100f:0.0}%", HorizontalAlignment.Left, -1, 10, new Color("#451a03"));
+                    if (target.EnhanceLevel < 10) DrawString(_font, new Vector2(842f, sy), $"→  +{nxtQRng * 100f:0.0}% (+0.8%)", HorizontalAlignment.Left, -1, 10, new Color("#15803d"));
                 }
 
                 string stoneName = ForgeAndEconomyService.GetCrystalTierName(reqTier);
@@ -10328,9 +12675,10 @@ public partial class MainGame : Node2D
                 Color barFill = ratePct >= 85 ? new Color("#16a34a") : (ratePct >= 55 ? new Color("#d97706") : new Color("#dc2626"));
                 DrawGlossyBar(barBg.Grow(-1.5f), rateF, rateF, new Color("#1a0e07"), barFill);
 
-                int goldCost = ForgeAndEconomyService.GetGoldCost(target.EnhanceLevel);
+                int goldCost = ForgeAndEconomyService.GetGoldCost(target.EnhanceLevel, target);
                 Color goldCol = _world.SharedGold >= goldCost ? new Color("#14532d") : new Color("#b91c1c");
-                DrawString(_font, new Vector2(692f, 466f), $"锻造消耗：{goldCost}G  （共享金币：{_world.SharedGold}G）", HorizontalAlignment.Center, 290f, 12, goldCol);
+                string dualDisc = (target.Category is WeaponCategory.Bow or WeaponCategory.Arrow) ? " [双槽0.68×]" : "";
+                DrawString(_font, new Vector2(692f, 466f), $"锻造消耗：{goldCost}G{dualDisc}（金币：{_world.SharedGold}G）", HorizontalAlignment.Center, 290f, 11, goldCol);
             }
             bool canEnhanceNow = target != null && target.EnhanceLevel < 10;
             DrawCarvedWoodButton(BtnForgeDoRect, target != null && target.EnhanceLevel >= 10 ? "已满 +10" : "强化 [Enter]", canEnhanceNow, canEnhanceNow);
@@ -10344,6 +12692,8 @@ public partial class MainGame : Node2D
             for (int ci = 0; ci < 4; ci++)
             {
                 Vector2 cc = ForgeCrystalCenters[ci];
+                if (_resetModalItemUuid == null && _mousePos.DistanceTo(cc) <= ForgeCrystalSocketRadius && _texSoftRadialGlow != null)
+                    DrawTextureRect(_texSoftRadialGlow, new Rect2(cc.X - 36f, cc.Y - 36f, 72f, 72f), false, new Color(1f, 0.90f, 0.42f, 0.34f));
                 if (target != null && ci < target.SocketedGems.Count)
                 {
                     DrawSocketGemIcon(target.SocketedGems[ci], cc, 44f);
@@ -10412,7 +12762,7 @@ public partial class MainGame : Node2D
                 if (gs.Tier < 3 && stock >= 3)
                 {
                     int synthFee = gs.Tier == 1 ? 150 : 450;
-                    Rect2 synthR = new(tileR.End.X - 60f, tileR.Position.Y + 25f, 56f, 18f);
+                    Rect2 synthR = GetForgeGemSynthRect(tileR);
                     bool sHov = synthR.HasPoint(_mousePos);
                     DrawThreeSliceHoriz(_texUiBtnGold, synthR, 28f, 7f, sHov ? new Color(1.12f, 1.06f, 0.96f, 1f) : Colors.White);
                     DrawStringShadow(new Vector2(synthR.Position.X, synthR.Position.Y + 13f), $"合·{synthFee}G", 8, new Color("#fef9c3"), HorizontalAlignment.Center, synthR.Size.X);
@@ -10470,6 +12820,11 @@ public partial class MainGame : Node2D
                     DrawCircle(new Vector2(sr.Position.X + 8f, sr.End.Y - 8f), 3.5f, new Color("#fbbf24"));
             }
         }
+        if (hoveredForgeStripItem == null && target != null && ForgeMainSocketRect.HasPoint(_mousePos) && _resetModalItemUuid == null)
+        {
+            hoveredForgeStripItem = target;
+            hoveredForgeStripRect = ForgeMainSocketRect;
+        }
         if (hoveredForgeStripItem != null && _resetModalItemUuid == null)
             DrawEnhancedEquipTooltip(hoveredForgeStripItem, fromShop: false, anchorSlotRect: hoveredForgeStripRect);
         DrawDualModeResetModal();
@@ -10504,10 +12859,10 @@ public partial class MainGame : Node2D
             DrawTextureRect(_texUiBagPanel, new Rect2(BagPanelPos, BagPanelSize), false);
         }
 
-        // Top crimson winged ribbon title & hover ring over painted ruby close medallion
+        // Top crimson winged ribbon title & soft radial hover glow over painted ruby close medallion
         DrawStringShadow(new Vector2(440f, 52f), "角色装备与共享背包", 24, new Color("#fef08a"), HorizontalAlignment.Center, 400f);
-        if (BtnBagCloseRect.HasPoint(_mousePos) && _pendingSellMode == 0 && !_dismantleConfirmOpen && _resetModalItemUuid == null)
-            DrawArc(BtnBagCloseRect.GetCenter(), 27f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.88f), 2.2f);
+        if (BtnBagCloseRect.HasPoint(_mousePos) && !_bagUnlockConfirmOpen && _pendingSellMode == 0 && !_dismantleConfirmOpen && _resetModalItemUuid == null && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, BtnBagCloseRect.Grow(2f), false, new Color(1f, 0.92f, 0.48f, 0.46f));
 
         if ((_dragItemUuid != null || _dragItemPressUuid != null) && !_gearAuditMode && !_syntheticInputDragActive && !Input.IsMouseButtonPressed(MouseButton.Left))
         {
@@ -10652,6 +13007,11 @@ public partial class MainGame : Node2D
                         DrawChamferedPlaque(new Rect2(cell.End.X - 25f, cell.Position.Y + 3f, 22f, 14f), 3f, new Color(0.18f, 0.09f, 0.03f, 0.88f));
                         DrawString(_font, new Vector2(cell.End.X - 24f, cell.Position.Y + 13.5f), $"+{it.EnhanceLevel}", HorizontalAlignment.Center, 20f, 10, new Color("#fde047"));
                     }
+                    if (!multiSelectMode && wear.CanWear && IsBagItemUpgradeForViewer(it, (_bagViewPlayer < _world.Players.Count ? _world.Players[_bagViewPlayer] : null), _bagViewPlayer))
+                    {
+                        DrawChamferedPlaque(new Rect2(cell.End.X - 17f, cell.End.Y - 16f, 14f, 13f), 3f, new Color(0.06f, 0.38f, 0.16f, 0.92f));
+                        DrawString(_font, new Vector2(cell.End.X - 17f, cell.End.Y - 5.5f), "▲", HorizontalAlignment.Center, 14f, 9, new Color("#4ade80"));
+                    }
                     if (it.IsLocked)
                     {
                         DrawChamferedPlaque(new Rect2(cell.Position.X + 3f, cell.Position.Y + 3f, 16f, 14f), 3f, new Color(0.48f, 0.30f, 0.05f, 0.92f));
@@ -10780,8 +13140,9 @@ public partial class MainGame : Node2D
                 Rect2 detG = new(700f, 522f, 378f, 62f);
                 DrawChamferedPlaque(detG, 6f, new Color(0.95f, 0.89f, 0.76f, 0.98f));
                 DrawChamferedOutline(detG, 6f, new Color(0.58f, 0.38f, 0.18f, 0.45f), 1.2f);
-                DrawString(_font, new Vector2(708f, 541f), $"【{sg.Name}】  拥有 ×{scnt}  ·  镶嵌效果：{sg.StatText}", HorizontalAlignment.Left, 362f, 12, new Color("#451a03"));
-                DrawString(_font, new Vector2(708f, 559f), $"获取：{sg.SourceText}（右键装备选「宝石镶嵌」或前往铁匠铺）", HorizontalAlignment.Left, 362f, 10, new Color("#14532d"));
+                DrawString(_font, new Vector2(708f, 541f), $"【{sg.Name}】 ×{scnt} · {sg.StatText}", HorizontalAlignment.Left, 232f, 12, new Color("#451a03"));
+                DrawCarvedWoodButton(BtnBagMatGoForgeRect, $"前往镶嵌 [{_input.GetKeyLabel("sys_interact")}]", true);
+                DrawString(_font, new Vector2(708f, 560f), $"获取：{sg.SourceText}（双击宝石直达铁匠铺镶嵌）", HorizontalAlignment.Left, 362f, 10, new Color("#14532d"));
                 DrawString(_font, new Vector2(708f, 576f), "共8类独立造型属性宝石（物攻/魔攻/暴击/暴伤/生命/防御/魔力/移速），可无损卸下", HorizontalAlignment.Left, 362f, 9, new Color("#78350f"));
             }
             else
@@ -10816,21 +13177,20 @@ public partial class MainGame : Node2D
             Rect2 det = new(700f, 522f, 378f, 62f);
             DrawChamferedPlaque(det, 6f, new Color(0.95f, 0.89f, 0.76f, 0.98f));
             DrawChamferedOutline(det, 6f, new Color(0.58f, 0.38f, 0.18f, 0.45f), 1.2f);
-            DrawString(_font, new Vector2(702f, 543f), $"【{sm.Name}】  当前持有 {sm.Count} 个", HorizontalAlignment.Left, 376f, 12, new Color("#451a03"));
-            DrawString(_font, new Vector2(702f, 561f), sm.Usage, HorizontalAlignment.Left, 376f, 10, new Color("#78350f"));
+            DrawString(_font, new Vector2(708f, 543f), $"【{sm.Name}】  持有 ×{sm.Count}", HorizontalAlignment.Left, 232f, 12, new Color("#451a03"));
+            DrawCarvedWoodButton(BtnBagMatGoForgeRect, $"前往强化 [{_input.GetKeyLabel("sys_interact")}]", true);
+            DrawString(_font, new Vector2(708f, 561f), sm.Usage, HorizontalAlignment.Left, 362f, 10, new Color("#78350f"));
             DrawString(_font, new Vector2(702f, 578f), sm.Source, HorizontalAlignment.Left, 376f, 10, new Color("#14532d"));
             }
         }
 
-        // Clean Top-Right Currency Plaque & Quick Shop Button (clear of the 4 bookmark tabs!)
-        Rect2 curPlaque = new(766f, 102f, 204f, 26f);
-        DrawChamferedPlaque(curPlaque, 5f, new Color(0.16f, 0.09f, 0.05f, 0.94f));
-        DrawChamferedOutline(curPlaque, 5f, new Color("#b8893a"), 1.2f);
+        // Clean Carved-Mahogany Top-Right Currency & Capacity Plaque (Shop is now a top-level peer outside Bag!)
+        Rect2 curPlaque = new(792f, 102f, 278f, 26f);
+        DrawThreeSliceHoriz(_texUiBtnDark, curPlaque, 32f, 10f);
         if (_texLootCoin != null)
-            DrawTextureRect(_texLootCoin, new Rect2(772f, 107f, 16f, 16f), false);
-        string capTag = _bagTab == 2 ? $"药水{_world.SharedPotionBag.Count}/{PotionCatalog.All.Length}种" : $"{_world.UnequippedBagCount}/{_world.UnlockedBagSlots}格";
-        DrawStringShadow(new Vector2(791f, 119.5f), $"{_world.SharedGold}G · 灵能 {_world.SpiritEnergy} · {capTag}", 11, new Color("#fef08a"), HorizontalAlignment.Left, 174f);
-        DrawCarvedWoodButton(BtnBagQuickShopRect, "神兵商店[O]", true);
+            DrawTextureRect(_texLootCoin, new Rect2(802f, 107f, 16f, 16f), false);
+        string capTag = _bagTab == 2 ? $"药水 {_world.SharedPotionBag.Count}/{PotionCatalog.All.Length} 种" : $"容量 {_world.UnequippedBagCount}/{_world.UnlockedBagSlots} 格";
+        DrawStringShadow(new Vector2(823f, 119.5f), $"{_world.SharedGold}G · 灵能 {_world.SpiritEnergy} · {capTag}", 11, new Color("#fef08a"), HorizontalAlignment.Left, 240f);
 
         if (_bagDismantleMode && _bagTab == 0)
         {
@@ -10850,6 +13210,15 @@ public partial class MainGame : Node2D
 
         if (_world.Players.Count > 0)
             DrawBagCharacterStatsLedger(viewPi);
+
+        if (!string.IsNullOrWhiteSpace(_bagMessage))
+        {
+            Rect2 bagMsgPlaque = new(336f, 592f, 608f, 24f);
+            DrawChamferedPlaque(bagMsgPlaque, 5f, new Color(0.13f, 0.07f, 0.04f, 0.90f));
+            DrawChamferedOutline(bagMsgPlaque, 5f, new Color(0.80f, 0.60f, 0.28f, 0.72f), 1.1f);
+            DrawStringShadow(new Vector2(bagMsgPlaque.Position.X + 10f, bagMsgPlaque.Position.Y + 16.5f),
+                _bagMessage, 11, new Color("#fef3c7"), HorizontalAlignment.Center, bagMsgPlaque.Size.X - 20f);
+        }
 
         DrawBagHoverTooltips(viewPi, dragItem);
         DrawDismantleConfirmModal();
@@ -10871,7 +13240,7 @@ public partial class MainGame : Node2D
             DrawRect(new Rect2(0, 0, 1280, 720), new Color(0f, 0f, 0f, 0.64f));
             if (_pendingSellMode == 2)
             {
-                Rect2 dlg = new(330f, 116f, 620f, 488f);
+                Rect2 dlg = BatchSellModalRect;
                 if (_texUiModalFrame != null)
                 {
                     DrawTextureRect(_texUiModalFrame, new Rect2(dlg.Position + new Vector2(6f, 8f), dlg.Size), false, new Color(0f, 0f, 0f, 0.50f));
@@ -10883,9 +13252,9 @@ public partial class MainGame : Node2D
                     DrawChamferedPlaque(new Rect2(dlg.Position + new Vector2(6f, 6f), dlg.Size - new Vector2(12f, 12f)), 10f, new Color("#f3e5c8"));
                 }
                 DrawStringShadow(new Vector2(440f, 165f), "批量出售 · 按装备品质勾选", 18, new Color("#fef08a"), HorizontalAlignment.Center, 400f);
-                Rect2 batchCloseR = new(889f, 162f, 44f, 44f);
-                if (batchCloseR.HasPoint(_mousePos))
-                    DrawArc(batchCloseR.GetCenter(), 20f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.90f), 2.2f);
+                Rect2 batchCloseR = GetModalRubyCloseRect(dlg);
+                if (batchCloseR.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+                    DrawTextureRect(_texSoftRadialGlow, batchCloseR.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
                 // Quick action pills
                 DrawCarvedWoodButton(BtnSellQuickLowRect,   "快捷勾选白/绿/蓝装", false);
@@ -10946,7 +13315,7 @@ public partial class MainGame : Node2D
             }
             else
             {
-                Rect2 dlg = new(370f, 190f, 540f, 340f);
+                Rect2 dlg = SingleConfirmModalRect;
                 if (_texUiModalFrame != null)
                 {
                     DrawTextureRect(_texUiModalFrame, new Rect2(dlg.Position + new Vector2(5f, 7f), dlg.Size), false, new Color(0f, 0f, 0f, 0.48f));
@@ -10958,9 +13327,9 @@ public partial class MainGame : Node2D
                     DrawChamferedPlaque(new Rect2(dlg.Position + new Vector2(5f, 5f), dlg.Size - new Vector2(10f, 10f)), 9f, new Color("#f3e5c8"));
                 }
                 DrawStringShadow(new Vector2(450f, 226f), "出售装备二次确认", 17, new Color("#fef08a"), HorizontalAlignment.Center, 380f);
-                Rect2 sellCloseR = new(854f, 222f, 40f, 40f);
-                if (sellCloseR.HasPoint(_mousePos))
-                    DrawArc(sellCloseR.GetCenter(), 18f, 0f, MathF.Tau, 22, new Color(1f, 0.92f, 0.48f, 0.88f), 2.0f);
+                Rect2 sellCloseR = GetModalRubyCloseRect(dlg);
+                if (sellCloseR.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+                    DrawTextureRect(_texSoftRadialGlow, sellCloseR.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
                 DrawMultilineString(_font, new Vector2(438f, 314f), _pendingSellSummary, HorizontalAlignment.Center, 404f, 14, 2, new Color("#451a03"));
                 DrawString(_font, new Vector2(438f, 378f), "（出售后装备将无法找回，请确认后再点击）", HorizontalAlignment.Center, 404f, 12, new Color("#991b1b"));
                 DrawCarvedWoodButton(new Rect2(476f, 434f, 148f, 38f), "确认出售", true);
@@ -10998,9 +13367,9 @@ public partial class MainGame : Node2D
         int colInRow = (nextSlot % SimulationWorld.BagGridColumns) + 1;
 
         DrawStringShadow(new Vector2(450f, 226f), "解锁背包格子", 18, new Color("#fef08a"), HorizontalAlignment.Center, 380f);
-        Rect2 closeGem = new(854f, 222f, 40f, 40f);
-        if (closeGem.HasPoint(_mousePos))
-            DrawArc(closeGem.GetCenter(), 18f, 0f, MathF.Tau, 22, new Color(1f, 0.92f, 0.48f, 0.88f), 2.0f);
+        Rect2 closeGem = GetModalRubyCloseRect(box);
+        if (closeGem.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, closeGem.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
         if (_bagUnlockClickedSlot > nextSlot)
             DrawString(_font, new Vector2(436f, 286f), $"按顺序逐格开启：本次将解锁第 {pageNo} 页 · 第 {rowInPage} 排第 {colInRow} 格", HorizontalAlignment.Center, 408f, 12, new Color("#9a3412"));
@@ -11019,10 +13388,10 @@ public partial class MainGame : Node2D
 
     private void HandleBagUnlockConfirmClick(Vector2 mp)
     {
-        Rect2 box = new(370f, 190f, 540f, 340f);
+        Rect2 box = SingleConfirmModalRect;
         Rect2 okBtn = new(476f, 434f, 148f, 38f);
         Rect2 noBtn = new(656f, 434f, 148f, 38f);
-        Rect2 closeGem = new(854f, 222f, 40f, 40f);
+        Rect2 closeGem = GetModalRubyCloseRect(box);
         if (okBtn.HasPoint(mp))
         {
             var res = _world.UnlockNextBagSlot();
@@ -11122,7 +13491,8 @@ public partial class MainGame : Node2D
             Rect2 pFrame = new(visCx - 26f, cardY + 20f, 52f, 52f);
             if (active && _texSoftRadialGlow != null)
             {
-                Color auraCol = pl.Class == PlayerClass.Mage ? new Color(0.45f, 0.72f, 1.0f, 0.34f) : new Color(1.0f, 0.82f, 0.32f, 0.36f);
+                Color auraCol = pl.Class == PlayerClass.Mage ? new Color(0.45f, 0.72f, 1.0f, 0.34f)
+                    : (pl.Class == PlayerClass.Archer ? new Color(0.36f, 0.92f, 0.64f, 0.35f) : new Color(1.0f, 0.82f, 0.32f, 0.36f));
                 DrawTextureRect(_texSoftRadialGlow, new Rect2(pFrame.GetCenter() - new Vector2(34f, 34f), new Vector2(68f, 68f)), false, auraCol);
             }
             if (_texUiSlotCell != null)
@@ -11133,11 +13503,13 @@ public partial class MainGame : Node2D
             Rect2 pWell = new(pFrame.Position + new Vector2(4f, 4f), pFrame.Size - new Vector2(8f, 8f));
             Color wellBg = pl.Class == PlayerClass.Mage
                 ? (active ? new Color("#1a2744") : new Color("#131b2e"))
-                : (active ? new Color("#3b1a0e") : new Color("#26120a"));
+                : (pl.Class == PlayerClass.Archer
+                    ? (active ? new Color("#123524") : new Color("#0c2318"))
+                    : (active ? new Color("#3b1a0e") : new Color("#26120a")));
             DrawChamferedPlaque(pWell, 4f, wellBg);
 
-            // Always use the classic initial character-selection hero artwork (un-recolored _sheetSwordsman / _sheetMage)!
-            var pSheet = pl.Class == PlayerClass.Mage ? _sheetMage : _sheetSwordsman;
+            // Always use the classic initial character-selection hero artwork!
+            var pSheet = GetHeroBaseSheet(pl.Class);
             if (pSheet != null)
             {
                 float fw = pSheet.GetWidth() / 5f;
@@ -11165,8 +13537,8 @@ public partial class MainGame : Node2D
             DrawStringShadow(new Vector2(cardX + 40f, cardY + 17.5f), $"Lv.{pl.Level}", 10,
                 active ? new Color("#fef3c7") : new Color("#bca78e"), HorizontalAlignment.Right, MathF.Max(28f, visW - 45f));
 
-            // 4) Bottom Class Nameplate ("剑圣" / "法师")
-            string clsShort = pl.Class == PlayerClass.Mage ? "星灵法师" : "疾风剑圣";
+            // 4) Bottom Class Nameplate
+            string clsShort = GetClassDisplayName(pl.Class);
             Color clsCol = active ? new Color("#fef08a") : (hov ? new Color("#f3e5c8") : new Color("#bda88e"));
             DrawStringShadow(new Vector2(cardX + 3f, cardY + 86.5f), clsShort, 11, clsCol, HorizontalAlignment.Center, visW - 4f);
 
@@ -11182,7 +13554,7 @@ public partial class MainGame : Node2D
         var lo = p.Loadouts[p.ActiveLoadoutIndex];
 
         // Archway crest stays uncovered! Compact gilded nameplate sits cleanly inside the dark upper alcove recess
-        string curHeroTag = $"{playerIndex + 1}P · {(p.Class == PlayerClass.Mage ? "星灵法师" : "疾风剑圣")}  Lv.{p.Level}";
+        string curHeroTag = $"{playerIndex + 1}P · {GetClassDisplayName(p.Class)}  Lv.{p.Level}";
         DrawStringShadow(new Vector2(312f, 280f), curHeroTag, 12, new Color("#fef3c7"), HorizontalAlignment.Center, 160f);
 
         // Compact clickable Loadout I / II [C] switcher pill seated neatly above right-hand MainWeapon slot
@@ -11240,25 +13612,48 @@ public partial class MainGame : Node2D
         DrawSetTransformMatrix(BagViewTransform);
 
         // 3) Hand-held Main-Hand / Two-Hand Weapon & Off-Hand anchored directly to hero's palm (screen-space & BagViewScale compensated!)
-        if (eqMainWp != null)
+        if (p.Class == PlayerClass.Archer)
         {
-            Vector2 handBagPos = pdFoot + (p.Class == PlayerClass.Swordsman ? new Vector2(31f, -60f) : new Vector2(25f, -54f));
-            Vector2 handPos = BagToScreen(handBagPos) - _worldRenderOffset;
-            float wScale = (eqMainWp.HandType == HandType.TwoHand ? 2.25f : 1.95f) * BagViewScale;
-            DrawItemMiniIcon(eqMainWp, handPos, wScale, 0.48f, gripPivot: true);
-            if (eqMainWp.Category == WeaponCategory.DualBlades)
+            if (eqOffWp != null)
             {
-                Vector2 offBladePos = BagToScreen(pdFoot + new Vector2(-28f, -58f)) - _worldRenderOffset;
-                DrawItemMiniIcon(eqMainWp, offBladePos, 2.05f * BagViewScale, -0.52f, gripPivot: true, flipH: true);
+                Vector2 bowPos = BagToScreen(pdFoot + new Vector2(29f, -60f)) - _worldRenderOffset;
+                DrawItemMiniIcon(eqOffWp, bowPos, 1.95f * BagViewScale, 0.08f, gripPivot: false);
+                if (eqMainWp != null)
+                {
+                    Vector2 arrPos = BagToScreen(pdFoot + new Vector2(34f, -60f)) - _worldRenderOffset;
+                    DrawItemMiniIcon(eqMainWp, arrPos, 1.85f * BagViewScale, MathF.PI * 0.5f + 0.08f, gripPivot: false);
+                }
+                DrawSetTransformMatrix(BagViewTransform);
             }
-            DrawSetTransformMatrix(BagViewTransform);
+            else if (eqMainWp != null)
+            {
+                Vector2 dgPos = BagToScreen(pdFoot + new Vector2(26f, -54f)) - _worldRenderOffset;
+                DrawItemMiniIcon(eqMainWp, dgPos, 1.95f * BagViewScale, 0.58f, gripPivot: true);
+                DrawSetTransformMatrix(BagViewTransform);
+            }
         }
-        if (eqOffWp != null)
+        else
         {
-            bool isBanner = eqOffWp.Category == WeaponCategory.Banner;
-            Vector2 offPos = BagToScreen(pdFoot + (isBanner ? new Vector2(-31f, -74f) : new Vector2(-26f, -60f))) - _worldRenderOffset;
-            DrawItemMiniIcon(eqOffWp, offPos, (isBanner ? 1.95f : 1.65f) * BagViewScale, isBanner ? -0.08f : -0.14f, gripPivot: false);
-            DrawSetTransformMatrix(BagViewTransform);
+            if (eqMainWp != null)
+            {
+                Vector2 handBagPos = pdFoot + (p.Class == PlayerClass.Swordsman ? new Vector2(31f, -60f) : new Vector2(25f, -54f));
+                Vector2 handPos = BagToScreen(handBagPos) - _worldRenderOffset;
+                float wScale = (eqMainWp.HandType == HandType.TwoHand ? 2.25f : 1.95f) * BagViewScale;
+                DrawItemMiniIcon(eqMainWp, handPos, wScale, 0.48f, gripPivot: true);
+                if (eqMainWp.Category == WeaponCategory.DualBlades)
+                {
+                    Vector2 offBladePos = BagToScreen(pdFoot + new Vector2(-28f, -58f)) - _worldRenderOffset;
+                    DrawItemMiniIcon(eqMainWp, offBladePos, 2.05f * BagViewScale, -0.52f, gripPivot: true, flipH: true);
+                }
+                DrawSetTransformMatrix(BagViewTransform);
+            }
+            if (eqOffWp != null)
+            {
+                bool isBanner = eqOffWp.Category == WeaponCategory.Banner;
+                Vector2 offPos = BagToScreen(pdFoot + (isBanner ? new Vector2(-31f, -74f) : new Vector2(-26f, -60f))) - _worldRenderOffset;
+                DrawItemMiniIcon(eqOffWp, offPos, (isBanner ? 1.95f : 1.65f) * BagViewScale, isBanner ? -0.08f : -0.14f, gripPivot: false);
+                DrawSetTransformMatrix(BagViewTransform);
+            }
         }
 
         // 4) Active 30s Potion Buff Subtle Outer-Flank Wisps around Archway Paper-Doll!
@@ -11267,10 +13662,12 @@ public partial class MainGame : Node2D
         // Equipment slots (4 left + 3 right + 2 pedestal accessories) aligned pixel-perfect inside sculpted wooden frames
         foreach (var (slot, isLeft, rect) in GetPaperDollSlots(playerIndex))
         {
-            bool slotMatchesDrag = dragItem != null && dragItem.Slot == slot && !(dragItem.IsOffHandOnly && !isLeft) && !(isLeft && !dragItem.IsOffHandOnly);
+            bool wrongWeaponHand = dragItem != null && dragItem.Slot == EquipSlot.Weapon && slot == EquipSlot.Weapon
+                && ((dragItem.IsOffHandOnly && !isLeft) || (isLeft && !dragItem.IsOffHandOnly));
+            bool slotMatchesDrag = dragItem != null && dragItem.Slot == slot && !wrongWeaponHand;
             bool dragWearable = slotMatchesDrag && EvaluateItemWearability(dragItem!, p).CanWear;
             bool validDrop = slotMatchesDrag && dragWearable;
-            bool invalidDrop = slotMatchesDrag && !dragWearable;
+            bool invalidDrop = (slotMatchesDrag && !dragWearable) || wrongWeaponHand;
             var eqItem = GetEquippedItemInSlot(playerIndex, slot, isLeft);
             bool blockedBy2H = slot == EquipSlot.Weapon && isLeft && lo.IsTwoHanded;
 
@@ -11309,7 +13706,11 @@ public partial class MainGame : Node2D
             }
             else
             {
-                string emptyLbl = blockedBy2H ? "双手占" : (slot == EquipSlot.Weapon ? (isLeft ? "副手" : "主手") : SimulationWorld.GetSlotLabel(slot));
+                string emptyLbl = blockedBy2H
+                    ? "双手占"
+                    : (slot == EquipSlot.Weapon
+                        ? (p.Class == PlayerClass.Archer ? (isLeft ? "左·长弓" : "右·箭矢") : (isLeft ? "副手" : "主手"))
+                        : SimulationWorld.GetSlotLabel(slot));
                 DrawString(_font, new Vector2(rect.Position.X, rect.Position.Y + (isPedestalAcc ? 28f : 37f)), emptyLbl, HorizontalAlignment.Center, rect.Size.X, isPedestalAcc ? 10 : 11, isPedestalAcc ? new Color("#5c3317") : new Color("#d6c2a3"));
                 if (validDrop) DrawChamferedOutline(rect, 6f, new Color("#22c55e"), 2.2f);
                 else if (invalidDrop) DrawChamferedOutline(rect, 6f, new Color("#ef4444"), 2.2f);
@@ -11446,7 +13847,7 @@ public partial class MainGame : Node2D
 
         if (curPlayer != null)
         {
-            string heroCls = curPlayer.Class == PlayerClass.Mage ? "星灵法师" : "疾风剑圣";
+            string heroCls = GetClassDisplayName(curPlayer.Class);
             string heroHdr = _world.Players.Count > 1
                 ? $"{vpi + 1}P · {heroCls}  Lv.{curPlayer.Level}  (限出战 1 只)"
                 : $"出战角色：{curPlayer.Name}  (限出战 1 只)";
@@ -11479,13 +13880,25 @@ public partial class MainGame : Node2D
                 DrawTextureRect(_texSoftRadialGlow, new Rect2(portBox.GetCenter().X - 46f, portBox.GetCenter().Y - 46f, 92f, 92f), false, pGlow);
             }
             int pFormIdx = Math.Clamp(curEvo - 1, 0, 3);
-            Texture2D? pSheet = sp.LineId == "frost_dragon" ? _texSpiritDragonSheets[pFormIdx] : null;
-            if (pSheet != null)
+            Texture2D? pSheet = sp.LineId switch
             {
-                int uiFlapStep = (int)(Time.GetTicksMsec() / 115) % 10;
-                int uiFlapFrame = uiFlapStep switch { 0 or 1 => 0, 2 => 1, 3 => 2, 4 => 3, 5 or 6 => 4, 7 => 3, 8 => 2, _ => 1 };
-                DrawTextureRectRegion(pSheet, new Rect2(portBox.GetCenter().X - 46f, portBox.GetCenter().Y - 46f, 92f, 92f), new Rect2(uiFlapFrame * 160f + 0.5f, 0f, 159f, 160f), Colors.White);
-                QueueRedraw();
+                "frost_dragon" => _texSpiritDragonSheets[pFormIdx],
+                "flame_tiger"  => _texSpiritTigerSheets[pFormIdx],
+                "stone_golem"  => _texSpiritStoneSheets[pFormIdx],
+                "water_fairy"  => _texSpiritWaterSheets[pFormIdx],
+                _              => sp.IsHealer ? _texSpiritWaterSheets[pFormIdx] : _texSpiritMoonSheets[pFormIdx]
+            };
+            if (pSheet != null && pSheet.GetWidth() >= pSheet.GetHeight() * 2)
+            {
+                int totFrames = Math.Max(2, pSheet.GetWidth() / Math.Max(1, pSheet.GetHeight()));
+                float fw = pSheet.GetWidth() / (float)totFrames;
+                float fh = pSheet.GetHeight();
+                int uiStep = (int)(Time.GetTicksMsec() / 85) % 24;
+                int rawFrame = uiStep < 16
+                    ? (4 + (uiStep % 8)) // 2 smooth 8-frame locomotion/wingbeat cycles
+                    : (uiStep switch { 16 or 17 => 0, 18 or 19 => 1, 20 => 3, 21 or 22 => 2, _ => 1 }); // Living breathe + cute blink!
+                int uiFrame = Math.Clamp(rawFrame, 0, totFrames - 1);
+                DrawTextureRectRegion(pSheet, new Rect2(portBox.GetCenter().X - 46f, portBox.GetCenter().Y - 46f, 92f, 92f), new Rect2(uiFrame * fw + 0.5f, 0f, fw - 1f, fh), Colors.White);
             }
             else
             {
@@ -11710,8 +14123,8 @@ public partial class MainGame : Node2D
 
         string hdr = targets.Count == 1 ? "放生宠物确认" : $"批量放生确认 · {targets.Count} 只";
         DrawStringShadow(new Vector2(440f, 184f), hdr, 18, new Color("#fef08a"), HorizontalAlignment.Center, 400f);
-        if (BtnResetCloseRect.HasPoint(_mousePos))
-            DrawArc(BtnResetCloseRect.GetCenter(), 20f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.90f), 2.2f);
+        if (BtnResetCloseRect.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, BtnResetCloseRect.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
         string promptTxt = targets.Count == 1
             ? $"确定要将【{targets[0].Spirit.Name}】(Lv.{targets[0].Spirit.Level} · #{targets[0].BagIndex + 1:D2}) 永久放生吗？"
@@ -11807,7 +14220,7 @@ public partial class MainGame : Node2D
             DrawTextureRect(tex, new Rect2(iconC.X - 28f, iconC.Y - 28f, 56f, 56f), false, new Color(1f, 1f, 1f, alpha));
 
         DrawStringShadow(new Vector2(ribbon.Position.X + 152f, ribbon.Position.Y + 52f), _petAcquireBannerText, 28, new Color(1f, 0.94f, 0.48f, alpha), HorizontalAlignment.Left, 560f);
-        DrawStringShadow(new Vector2(ribbon.Position.X + 154f, ribbon.Position.Y + 82f), "已存入共享宠物背包 · 按 [P] 打开宠物系统即可设为出战", 13, new Color(0.86f, 0.98f, 0.82f, alpha), HorizontalAlignment.Left, 560f);
+        DrawStringShadow(new Vector2(ribbon.Position.X + 154f, ribbon.Position.Y + 82f), $"已存入共享宠物背包 · 按 [{_input.GetKeyLabel("p1_sp_switch")}] 打开宠物系统即可设为出战", 13, new Color(0.86f, 0.98f, 0.82f, alpha), HorizontalAlignment.Left, 560f);
     }
 
     private void DrawSaveLoadModal()
@@ -11827,8 +14240,20 @@ public partial class MainGame : Node2D
         DrawStringShadow(new Vector2(panel.Position.X + panel.Size.X * 0.25f, panel.Position.Y + panel.Size.Y * 0.088f + 5f),
             $"冒险读档大厅 · 自动存档 ({occupiedCnt}/{SaveManager.MaxSlots})", 20, new Color("#fef08a"), HorizontalAlignment.Center, panel.Size.X * 0.50f);
         Rect2 slRubyClose = GetModalRubyCloseRect(panel);
-        if ((slRubyClose.HasPoint(_mousePos) || BtnModalCloseRect.HasPoint(_mousePos)) && _texSoftRadialGlow != null)
-            DrawTextureRect(_texSoftRadialGlow, slRubyClose.Grow(6f), false, new Color(1f, 0.92f, 0.48f, 0.42f));
+        if (slRubyClose.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, slRubyClose.Grow(6f), false, new Color(1f, 0.92f, 0.48f, 0.45f));
+
+        // Top New-Game Configuration Switch Bar (lets player pick 1P Class & 1P/2P Mode right before clicking "＋ 新开游戏" on any empty slot!)
+        DrawStringShadow(new Vector2(228f, 127f), "新开游戏设置：", 12, new Color("#fde68a"), HorizontalAlignment.Right, 106f);
+        string p1SwLbl = $"1P职业：{GetClassDisplayName(_selectedClass)} ↻";
+        string modeSwLbl = _coopMode ? "模式：2P 双人同屏 ↻" : "模式：1P 单人冒险 ↻";
+        DrawCarvedWoodButton(BtnSaveHallP1ClassRect, p1SwLbl, false, true);
+        DrawCarvedWoodButton(BtnSaveHallModeRect, modeSwLbl, _coopMode, true);
+        if (_coopMode)
+        {
+            string p2SwLbl = $"2P职业：{GetClassDisplayName(_selectedP2Class)} ↻";
+            DrawCarvedWoodButton(BtnSaveHallP2ClassRect, p2SwLbl, false, true);
+        }
 
         // Single-screen 5 columns x 2 rows = 10-Slot RPG Chronicle Grid on painted parchment cards
         for (int s = 1; s <= SaveManager.MaxSlots; s++)
@@ -11862,7 +14287,7 @@ public partial class MainGame : Node2D
             if (data != null && data.Players.Count > 0)
             {
                 var p0 = data.Players[0];
-                var sheet = p0.Class == PlayerClass.Mage ? _sheetMage : _sheetSwordsman;
+                var sheet = GetHeroBaseSheet(p0.Class);
                 Rect2 portSlot = new(cx + 12f, cy + 38f, 44f, 44f);
                 if (_texUiSlotCell != null)
                     DrawTextureRect(_texUiSlotCell, portSlot, false);
@@ -11873,7 +14298,7 @@ public partial class MainGame : Node2D
                     DrawTextureRectRegion(sheet, new Rect2(portSlot.Position.X + 4f, portSlot.Position.Y + 4f, 36f, 36f), new Rect2(fw * 0.16f, fh * 0.04f, fw * 0.68f, fh * 0.68f));
                 }
 
-                string clsName = p0.Class == PlayerClass.Mage ? "星灵法师" : "疾风剑圣";
+                string clsName = GetClassDisplayName(p0.Class);
                 string pMode = data.Players.Count > 1 ? "2P双人" : "1P单人";
                 string chName = SimulationWorld.GetChapterName(data.CurrentChapter);
                 if (chName.Contains('(')) chName = chName[..chName.IndexOf('(')].Trim();
@@ -11902,10 +14327,17 @@ public partial class MainGame : Node2D
             }
             else
             {
-                Rect2 emptySlot = new(cx + 75f, cy + 46f, 40f, 40f);
-                if (_texUiSlotCell != null) DrawTextureRect(_texUiSlotCell, emptySlot, false, new Color(0.85f, 0.80f, 0.74f, 0.55f));
-                DrawString(_font, new Vector2(cx + 8f, cy + 108f), "— 空存档位 —", HorizontalAlignment.Center, 174f, 12, new Color("#8c6b4a"));
-                DrawString(_font, new Vector2(cx + 8f, cy + 128f), "新建冒险时自动启用", HorizontalAlignment.Center, 174f, 10, new Color("#785032"));
+                Rect2 emptySlot = new(cx + 75f, cy + 44f, 40f, 40f);
+                if (_texUiSlotCell != null) DrawTextureRect(_texUiSlotCell, emptySlot, false, cardHov ? new Color(1.02f, 0.96f, 0.84f, 0.88f) : new Color(0.88f, 0.82f, 0.74f, 0.65f));
+                var preSh = GetHeroBaseSheet(_selectedClass);
+                if (preSh != null)
+                {
+                    float fw = preSh.GetWidth() / 5f;
+                    float fh = preSh.GetHeight();
+                    DrawTextureRectRegion(preSh, new Rect2(emptySlot.Position.X + 5f, emptySlot.Position.Y + 5f, 30f, 30f), new Rect2(fw * 0.16f, fh * 0.04f, fw * 0.68f, fh * 0.68f), new Color(1f, 1f, 1f, cardHov ? 0.82f : 0.42f));
+                }
+                DrawString(_font, new Vector2(cx + 8f, cy + 108f), "— 空存档位 —", HorizontalAlignment.Center, 174f, 12, new Color("#7c4a21"));
+                DrawString(_font, new Vector2(cx + 8f, cy + 128f), "点击在此槽开启全新冒险", HorizontalAlignment.Center, 174f, 10, new Color("#5c3317"));
             }
 
             if (data != null)
@@ -11924,12 +14356,11 @@ public partial class MainGame : Node2D
             }
             else
             {
-                Rect2 emptyBtn = new(cx + 39f, cy + 164f, 112f, 32f);
-                DrawCarvedWoodButton(emptyBtn, "空槽位", false, false);
+                DrawCarvedWoodButton(GetSaveSlotEmptyStartButtonRect(card), "＋ 新开游戏", false, true);
             }
         }
 
-        DrawString(_font, new Vector2(144f, 608f), "提示：游戏全程每 30 秒自动保存一次（通关与装备养成亦会自动保存，按 [F5] 可立即保存当前档）· 点击任一已有存档即可读取。", HorizontalAlignment.Center, 992f, 12, new Color("#451a03"));
+        DrawString(_font, new Vector2(144f, 608f), "提示：点击已有存档可直接读取，点击任一空存档位的「＋ 新开游戏」可开启新冒险（顶部可切换新档职业/双人模式）· 游戏每 30 秒自动保存。", HorizontalAlignment.Center, 992f, 12, new Color("#451a03"));
         if (_saveDeleteConfirmSlot > 0)
         {
             DrawRect(new Rect2(0, 0, 1280, 720), new Color(0f, 0f, 0f, 0.62f));
@@ -11945,9 +14376,9 @@ public partial class MainGame : Node2D
                 DrawChamferedOutline(dlg, 10f, new Color("#991b1b"), 2.0f);
             }
             DrawStringShadow(new Vector2(450f, 226f), $"清空【存档 {_saveDeleteConfirmSlot}】确认", 18, new Color("#fef08a"), HorizontalAlignment.Center, 380f);
-            Rect2 delCloseR = new(854f, 222f, 40f, 40f);
-            if (delCloseR.HasPoint(_mousePos))
-                DrawArc(delCloseR.GetCenter(), 18f, 0f, MathF.Tau, 22, new Color(1f, 0.92f, 0.48f, 0.88f), 2.0f);
+            Rect2 delCloseR = GetModalRubyCloseRect(dlg);
+            if (delCloseR.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+                DrawTextureRect(_texSoftRadialGlow, delCloseR.Grow(5f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
             DrawString(_font, new Vector2(436f, 326f), $"确定要永久清空【存档 {_saveDeleteConfirmSlot}】吗？", HorizontalAlignment.Center, 408f, 16, new Color("#7f1d1d"));
             DrawString(_font, new Vector2(436f, 362f), "清空后该槽位的角色进度、神兵与宠物将无法恢复。", HorizontalAlignment.Center, 408f, 13, new Color("#5c3317"));
             DrawCarvedWoodButton(BtnSaveDelConfirmOkRect, "确认清空", true);
@@ -11971,11 +14402,12 @@ public partial class MainGame : Node2D
         if ((kbRubyClose.HasPoint(_mousePos) || BtnModalCloseRect.HasPoint(_mousePos)) && _texSoftRadialGlow != null)
             DrawTextureRect(_texSoftRadialGlow, kbRubyClose.Grow(6f), false, new Color(1f, 0.92f, 0.48f, 0.42f));
 
-        DrawCompactTabPill(BtnKbTabP1Rect, "1P 键位", _keybindTab == 0);
-        DrawCompactTabPill(BtnKbTabP2Rect, "2P 键位", _keybindTab == 1);
+        DrawCompactTabPill(BtnKbTabP1Rect,  "1P 键位",   _keybindTab == 0);
+        DrawCompactTabPill(BtnKbTabP2Rect,  "2P 键位",   _keybindTab == 1);
+        DrawCompactTabPill(BtnKbTabSysRect, "系统与菜单", _keybindTab == 2);
         DrawCarvedWoodButton(BtnKbResetRect, "恢复默认", false);
 
-        var specs = _keybindTab == 0 ? InputRouter.P1Specs : InputRouter.P2Specs;
+        var specs = _keybindTab == 0 ? InputRouter.P1Specs : (_keybindTab == 1 ? InputRouter.P2Specs : InputRouter.MenuTabSpecs);
         int rowsPerCol = (specs.Length + 1) / 2;
         for (int i = 0; i < specs.Length; i++)
         {
@@ -11994,7 +14426,9 @@ public partial class MainGame : Node2D
             DrawCarvedWoodButton(keyBtn, kText, listening);
         }
 
-        DrawString(_font, new Vector2(156f, 606f), "快捷键：[O] 商店   [B] 背包   [P] 宠物   [G] 大地图   [F] 铁匠铺   [F5] 快速存档   [F9] 存读档   [F8] 静音", HorizontalAlignment.Center, 968f, 12, new Color("#451a03"));
+        DrawString(_font, new Vector2(156f, 606f),
+            $"当前菜单快捷键：[{_input.GetKeyLabel("sys_shop")}] 商店  [{_input.GetKeyLabel("sys_bag")}] 背包  [{_input.GetKeyLabel("p1_sp_switch")}] 宠物  [{_input.GetKeyLabel("sys_map")}] 大地图  [{_input.GetKeyLabel("sys_interact")}] 交互/铁匠铺  [{_input.GetKeyLabel("sys_guide")}] 指南  [F5] 快存  [F9] 读档  [F8] 静音",
+            HorizontalAlignment.Center, 968f, 12, new Color("#451a03"));
     }
 
     private string GetEquippedOwnerTag(string itemUuid)
@@ -12037,19 +14471,19 @@ public partial class MainGame : Node2D
 
     private static readonly Vector2[] WorldMapTrailCenters =
     {
-        new(325.1f, 268.3f), // 0: 原色村
-        new(407.6f, 415.6f), // 1: 原色广场
-        new(498.0f, 435.9f), // 2: 原色村的树林
-        new(664.9f, 492.6f), // 3: 茂密林宇
-        new(492.0f, 338.5f), // 4: 吧嗒路
-        new(865.9f, 560.6f), // 5: 雾霭森林
-        new(976.5f, 526.6f), // 6: 通天藤林
-        new(960.4f, 379.3f), // 7: 枯藤沼泽
-        new(980.5f, 266.0f), // 8: 藤梯沼泽
-        new(779.5f, 368.0f), // 9: 岩石丘陵
-        new(805.6f, 232.0f), // 10: 图腾山丘
-        new(686.0f, 275.1f), // 11: 元素城堡
-        new(381.4f, 524.3f), // 12: 软云坡
+        new(327.0f, 256.0f),  // 0: 原色村 (front stepping stones)
+        new(352.0f, 418.0f),  // 1: 原色广场 (open front village gate)
+        new(496.0f, 536.0f),  // 2: 原色村的树林 (forest floor path entrance)
+        new(686.0f, 648.0f),  // 3: 茂密林宇 (open forest floor clearing)
+        new(502.0f, 290.0f),  // 4: 吧嗒路 (dead-center on painted winding S-road!)
+        new(872.0f, 534.0f),  // 5: 雾霭森林 (mouth of painted root-lined path!)
+        new(1018.0f, 634.0f), // 6: 通天藤林 (ground clearing at base of vine pillars)
+        new(1048.0f, 424.0f), // 7: 枯藤沼泽 (solid earthen swamp bank)
+        new(1076.0f, 252.0f), // 8: 藤梯沼泽 (foot of painted vine ladder!)
+        new(702.0f, 410.0f),  // 9: 岩石丘陵 (open dirt clearing in front of cave mouth!)
+        new(842.0f, 332.0f),  // 10: 图腾山丘 (foot of southwest stone altar stairs!)
+        new(686.0f, 260.0f),  // 11: 元素城堡 (open plaza in front of main castle gate!)
+        new(354.0f, 538.0f),  // 12: 软云坡 (stone steps on cloud-ridge slope)
     };
 
     private static readonly Vector2[] WorldMapArtCenters =
@@ -12088,49 +14522,174 @@ public partial class MainGame : Node2D
 
     private static readonly Vector2[] WorldMapLabelOffsets =
     {
-        new(-28.1f, 20.4f), // 0: 原色村
-        new(-98.5f, 38.5f), // 1: 原色广场
-        new(-14.1f, 122.3f), // 2: 原色村的树林
-        new(-30.2f, 172.2f), // 3: 茂密林宇
-        new(-26.1f, -104.2f), // 4: 吧嗒路
-        new(-30.2f, 27.2f), // 5: 雾霭森林
-        new(46.2f, 131.4f), // 6: 通天藤林
-        new(66.3f, 72.5f), // 7: 枯藤沼泽
-        new(44.2f, 18.1f), // 8: 藤梯沼泽
-        new(-126.7f, 79.3f), // 9: 岩石丘陵
-        new(36.2f, -81.6f), // 10: 图腾山丘
-        new(-42.2f, 20.4f), // 11: 元素城堡
-        new(-92.5f, 142.7f), // 12: 软云坡
+        new(-30.0f, 19.0f),   // 0: 原色村
+        new(-118.0f, 26.0f),  // 1: 原色广场
+        new(-36.0f, 24.0f),   // 2: 原色村的树林
+        new(-30.0f, 20.0f),   // 3: 茂密林宇
+        new(-38.0f, -76.0f),  // 4: 吧嗒路
+        new(-34.0f, 32.0f),   // 5: 雾霭森林
+        new(14.0f, -4.0f),    // 6: 通天藤林 (clear of bottom-right system medallion dock)
+        new(-22.0f, 26.0f),   // 7: 枯藤沼泽
+        new(-34.0f, 24.0f),   // 8: 藤梯沼泽
+        new(-118.0f, 26.0f),  // 9: 岩石丘陵
+        new(46.0f, -96.0f),   // 10: 图腾山丘
+        new(-36.0f, 22.0f),   // 11: 元素城堡
+        new(-104.0f, 126.0f), // 12: 软云坡
     };
 
-    // Authentic 2011 branching ink-dot trails: 3-way parallel pet split at 原色广场 + counter-clockwise spiral
-    private static readonly (int A, int B, float Cx, float Cy, bool IsPetBranch)[] WorldMapEdges =
+    // Exact multi-point Catmull-Rom road centerlines matching the hand-inked double-line roads on ui_world_map_scroll.png 1:1!
+    private static readonly (int A, int B, bool IsPetBranch, Vector2[] Pts)[] WorldMapRoadPolylines =
     {
-        (0, 1, -24f, 18f, false),   // 原色村 -> 原色广场
-        (1, 4, -8f, -20f, true),    // 原色广场 -> 吧嗒路 (水精灵并联支线)
-        (1, 2, 0f, 18f, true),      // 原色广场 -> 原色村的树林 (暗精灵主线)
-        (1, 12, -16f, 7f, true),    // 原色广场 -> 软云坡 (石精灵并联支线)
-        (2, 3, -18f, 36f, false),   // 原色村的树林 -> 茂密林宇
-        (3, 5, 18f, 29f, false),    // 茂密林宇 -> 雾霭森林
-        (5, 6, 6f, 25f, false),     // 雾霭森林 -> 通天藤林
-        (6, 7, 16f, 0f, false),     // 通天藤林 -> 枯藤沼泽
-        (7, 8, 22f, -11f, false),   // 枯藤沼泽 -> 藤梯沼泽
-        (8, 9, -12f, 29f, false),   // 藤梯沼泽 -> 岩石丘陵
-        (9, 10, 26f, -7f, false),   // 岩石丘陵 -> 图腾山丘
-        (10, 11, 0f, -27f, false),  // 图腾山丘 -> 元素城堡
+        (0, 1, false, new Vector2[] { new(327f, 256f), new(366f, 278f), new(414f, 314f), new(428f, 368f), new(402f, 412f), new(352f, 418f) }),
+        (1, 4, true,  new Vector2[] { new(352f, 418f), new(404f, 412f), new(448f, 384f), new(486f, 350f), new(526f, 326f), new(528f, 306f), new(502f, 290f) }),
+        (1, 12, true, new Vector2[] { new(352f, 418f), new(348f, 456f), new(356f, 498f), new(354f, 538f) }),
+        (1, 2, true,  new Vector2[] { new(352f, 418f), new(376f, 454f), new(392f, 508f), new(436f, 540f), new(496f, 536f) }),
+        (2, 3, false, new Vector2[] { new(496f, 536f), new(548f, 552f), new(576f, 604f), new(624f, 646f), new(686f, 648f) }),
+        (3, 5, false, new Vector2[] { new(686f, 648f), new(754f, 644f), new(812f, 608f), new(858f, 566f), new(872f, 534f) }),
+        (5, 6, false, new Vector2[] { new(872f, 534f), new(892f, 574f), new(942f, 622f), new(1018f, 634f) }),
+        (6, 7, false, new Vector2[] { new(1018f, 634f), new(962f, 594f), new(944f, 526f), new(956f, 462f), new(1002f, 434f), new(1048f, 424f) }),
+        (7, 8, false, new Vector2[] { new(1048f, 424f), new(1116f, 398f), new(1144f, 340f), new(1132f, 280f), new(1076f, 252f) }),
+        (8, 9, false, new Vector2[] { new(1076f, 252f), new(1006f, 262f), new(960f, 298f), new(946f, 360f), new(888f, 394f), new(808f, 424f), new(744f, 424f), new(702f, 410f) }),
+        (9, 10, false, new Vector2[] { new(702f, 410f), new(760f, 404f), new(794f, 372f), new(818f, 346f), new(842f, 332f) }),
+        (10, 11, false, new Vector2[] { new(842f, 332f), new(806f, 334f), new(774f, 304f), new(750f, 270f), new(686f, 260f) }),
     };
+
+    private static Vector2 EvalCatmullRom(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, float t)
+    {
+        float t2 = t * t;
+        float t3 = t2 * t;
+        return 0.5f * ((2f * p1) + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+    }
+
+    private static readonly Vector2[][] CachedWorldMapRoadSplines = BuildCachedWorldMapRoadSplines();
+
+    private static Vector2[][] BuildCachedWorldMapRoadSplines()
+    {
+        var arr = new Vector2[WorldMapRoadPolylines.Length][];
+        for (int i = 0; i < WorldMapRoadPolylines.Length; i++)
+            arr[i] = SampleRoadSpline(WorldMapRoadPolylines[i].Pts, reverse: false, samplesPerSeg: 8).ToArray();
+        return arr;
+    }
+
+    private static List<Vector2> SampleRoadSpline(Vector2[] cpts, bool reverse, int samplesPerSeg = 10)
+    {
+        var res = new List<Vector2>(cpts.Length * samplesPerSeg + 1);
+        if (cpts.Length < 2) return res;
+        int n = cpts.Length;
+        for (int i = 0; i < n - 1; i++)
+        {
+            Vector2 p0 = cpts[Math.Max(0, i - 1)];
+            Vector2 p1 = cpts[i];
+            Vector2 p2 = cpts[i + 1];
+            Vector2 p3 = cpts[Math.Min(n - 1, i + 2)];
+            for (int s = 0; s < samplesPerSeg; s++)
+                res.Add(EvalCatmullRom(p0, p1, p2, p3, s / (float)samplesPerSeg));
+        }
+        res.Add(cpts[n - 1]);
+        if (reverse) res.Reverse();
+        return res;
+    }
+
+    private bool TryStartWorldMapRoadWalk(int fromCh, int toCh)
+    {
+        if (fromCh == toCh || fromCh < 0 || fromCh > SimulationWorld.TotalChapters || toCh < 0 || toCh > SimulationWorld.TotalChapters)
+            return false;
+
+        // BFS shortest road route across WorldMapRoadPolylines
+        var q = new Queue<int>();
+        var prevNode = new int[SimulationWorld.TotalChapters + 1];
+        var prevEdge = new int[SimulationWorld.TotalChapters + 1];
+        var prevRev = new bool[SimulationWorld.TotalChapters + 1];
+        Array.Fill(prevNode, -1);
+        prevNode[fromCh] = fromCh;
+        q.Enqueue(fromCh);
+
+        while (q.Count > 0)
+        {
+            int cur = q.Dequeue();
+            if (cur == toCh) break;
+            for (int ei = 0; ei < WorldMapRoadPolylines.Length; ei++)
+            {
+                var ed = WorldMapRoadPolylines[ei];
+                int nxt = ed.A == cur ? ed.B : (ed.B == cur ? ed.A : -1);
+                if (nxt >= 0 && prevNode[nxt] == -1)
+                {
+                    prevNode[nxt] = cur;
+                    prevEdge[nxt] = ei;
+                    prevRev[nxt] = (ed.B == cur);
+                    q.Enqueue(nxt);
+                }
+            }
+        }
+        if (prevNode[toCh] == -1) return false;
+
+        var chain = new List<(int EdgeIdx, bool Rev)>();
+        for (int at = toCh; at != fromCh; at = prevNode[at])
+            chain.Add((prevEdge[at], prevRev[at]));
+        chain.Reverse();
+
+        _mapWalkPath.Clear();
+        foreach (var seg in chain)
+        {
+            var pts = SampleRoadSpline(WorldMapRoadPolylines[seg.EdgeIdx].Pts, seg.Rev, samplesPerSeg: 12);
+            for (int i = (_mapWalkPath.Count > 0 ? 1 : 0); i < pts.Count; i++)
+                _mapWalkPath.Add(pts[i]);
+        }
+        if (_mapWalkPath.Count < 2) return false;
+
+        float totalLen = 0f;
+        for (int i = 1; i < _mapWalkPath.Count; i++)
+            totalLen += _mapWalkPath[i].DistanceTo(_mapWalkPath[i - 1]);
+        _mapWalkTotalLen = MathF.Max(1f, totalLen);
+        _mapWalkDuration = Math.Clamp(totalLen / 460f, 0.38f, 0.92f);
+        _mapWalkElapsed = 0f;
+        _mapWalkDestChapter = toCh;
+        _mapWalkActive = true;
+        return true;
+    }
+
+    private void CancelWorldMapRoadWalk()
+    {
+        _mapWalkActive = false;
+        _mapWalkDestChapter = -1;
+        _mapWalkElapsed = 0f;
+        _mapWalkPath.Clear();
+    }
+
+    private void FinishWorldMapRoadArrival(int ch)
+    {
+        CancelWorldMapRoadWalk();
+        _codexModalOpen = false;
+        if (!_world.CanEnterChapterAtDifficulty(ch, _world.CurrentDifficulty, out string denyReason))
+        {
+            PlaySfx("forge_fail", 0f, -4f, 0);
+            ShowToast(denyReason, new Color("#facc15"));
+            return;
+        }
+        _world.LoadChapter(ch);
+        _stageClearAutoSaved = false;
+        _stageFailAutoSaved = false;
+        _exitPortalLatched = false;
+        _camX = 0f;
+        ResetPresentationFx();
+        _mode = ScreenMode.Playing;
+        _world.IsPaused = false;
+        PlaySfx("blink", 0f, -4f, 0);
+        string diffTag = ch > 0 ? $"【{SimulationWorld.GetDifficultyLabel(_world.CurrentDifficulty)}】" : "";
+        ShowToast($"已沿地图路线抵达 {diffTag}{SimulationWorld.GetChapterName(ch)}", new Color("#38bdf8"));
+    }
 
     private static readonly (string Boss, string Drops, string PetInfo, int PetKind)[] WorldMapStageIntel =
     {
         ("安全城镇 · 铁匠与休整", "强化锻造 · 药水补给 · 共享仓库", "初始休整点 · 可自由切换出战宠物", 1),
         ("蘑菇王 (Lv.2 · 三宠分叉枢纽)", "绿林短剑 · 蘑菇皮帽 · 生命药水", "击败蘑菇王后，同时开启三条宠物并联路线！", 1),
         ("壮壮兔 (Lv.3 · 暗精灵路线)", "精钢圆盾 · 林间披风 · 幸运宝石", "【并联宠物线】紫月兽出没（远程冰冻 · 4阶觉醒穿透）", 3),
-        ("无BOSS (野怪刷装图 · 3波突破)", "疾风匕首 · 灵木魔典 · 魔法药水", "野怪持续刷新，适合刷级与收集进阶装备", 3),
+        ("无BOSS (野怪刷装图 · 5波突破)", "疾风匕首 · 灵木魔典 · 魔法药水", "野怪持续刷新，适合刷级与收集进阶装备", 3),
         ("吧嗒路 (Lv.4 · 水精灵支线)", "斩龙巨剑 · 兔耳护额 · 幸运宝石", "【并联宠物线】沃特宝出没（水系治愈 · 自动拾取）", 1),
         ("树妖王 (Lv.6)", "森罗战甲 · 虚空法球 · 稀世强化石", "伴生推荐：沃特花仙（高额双回续航）", 1),
         ("腹地红眼蛇 (Lv.7)", "神兵·破晓巨剑 · 蛇鳞战靴 · 幸运宝石", "伴生推荐：沃特花仙 / 石像恶魔（抗毒续航）", 2),
         ("猴精壮壮 (Lv.8)", "裂空战斧 · 灵猴护戒 · 高级药水", "伴生推荐：石像恶魔（高防破甲）", 2),
-        ("无BOSS (藤梯刷装图 · 3波突破)", "圣盾·泰坦壁垒 · 磐石重甲 · 幸运宝石", "高层多平台持续刷怪，爆率丰厚", 2),
+        ("无BOSS (藤梯刷装图 · 5波突破)", "圣盾·泰坦壁垒 · 磐石重甲 · 幸运宝石", "高层多平台持续刷怪，爆率丰厚", 2),
         ("石怪 (Lv.10)", "熔岩巨剑 · 远古法杖 · 传说锻造材", "伴生推荐：紫月神兽（远程冰控）", 3),
         ("黑暗刺客 (Lv.11)", "影袭双刃 · 暗夜披风 · 传说饰品", "伴生推荐：紫月神兽（暴击光环）", 3),
         ("元素领主 (Lv.12 终极BOSS)", "神兵·虚空大法杖 · 苍穹神剑 · 传说全套", "终极殿堂 · 三系神宠全员助力", 3),
@@ -12190,7 +14749,42 @@ public partial class MainGame : Node2D
         return false;
     }
 
-    private int PickHoveredWorldMapChapter(Vector2 probePos)
+    private bool IsWorldMapChapterEnterable(int ch) =>
+        _world.CanEnterChapterAtDifficulty(ch, _world.CurrentDifficulty, out _);
+
+    /// <summary>
+    /// Identifies the active Frontier Progress Shard(s) ("当前推进到的进度碎片"):
+    /// any combat chapter (1..12) that is currently enterable at CurrentDifficulty and not yet cleared at CurrentDifficulty.
+    /// Primary frontier is the highest enterable uncleared main-story chapter (1..11, or 12 if 1..11 are all cleared).
+    /// </summary>
+    private bool IsWorldMapFrontierChapter(int ch, out bool isPrimaryFrontier)
+    {
+        isPrimaryFrontier = false;
+        if (ch <= 0 || ch > SimulationWorld.TotalChapters) return false;
+        var diff = _world.CurrentDifficulty;
+        if (!IsWorldMapChapterEnterable(ch)) return false;
+        if (_world.HasClearedChapterAtDifficulty(ch, diff)) return false;
+
+        int primaryMain = -1;
+        for (int m = 11; m >= 1; m--)
+        {
+            if (m == 4) continue; // 吧嗒路 is parallel water-pet branch
+            if (IsWorldMapChapterEnterable(m) && !_world.HasClearedChapterAtDifficulty(m, diff))
+            {
+                primaryMain = m;
+                break;
+            }
+        }
+        if (primaryMain < 0)
+        {
+            if (IsWorldMapChapterEnterable(4) && !_world.HasClearedChapterAtDifficulty(4, diff)) primaryMain = 4;
+            else if (IsWorldMapChapterEnterable(12) && !_world.HasClearedChapterAtDifficulty(12, diff)) primaryMain = 12;
+        }
+        isPrimaryFrontier = (ch == primaryMain);
+        return true;
+    }
+
+    private int PickHoveredWorldMapChapter(Vector2 probePos, bool includeLockedForClick = false)
     {
         // 1. Never steal clicks from top sculpted clasps or top-right ruby close medallion
         if (WorldMapDiffClaspRect.HasPoint(probePos) || WorldMapUtilClaspRect.HasPoint(probePos) || BtnMapCloseRect.Grow(4f).HasPoint(probePos))
@@ -12199,9 +14793,10 @@ public partial class MainGame : Node2D
         int bestCh = -1;
         float bestDist = float.MaxValue;
 
-        // 2. Direct waypoint dot hit (22px core priority)
+        // 2. Direct waypoint dot hit (22px core priority; skips locked/unenterable stages during hover!)
         for (int ch = 0; ch <= SimulationWorld.TotalChapters; ch++)
         {
+            if (!includeLockedForClick && !IsWorldMapChapterEnterable(ch)) continue;
             float dotDist = probePos.DistanceTo(WorldMapTrailCenters[ch]);
             if (dotDist < 22f && dotDist < bestDist)
             {
@@ -12211,16 +14806,18 @@ public partial class MainGame : Node2D
         }
         if (bestCh >= 0) return bestCh;
 
-        // 3. Sticky Hysteresis: if the previously hovered chapter still contains the cursor (within a 4px cushion), keep it locked so edges never chatter!
-        if (_lastHoveredMapChapter >= 0 && _lastHoveredMapChapter <= SimulationWorld.TotalChapters)
+        // 3. Sticky Hysteresis: only on enterable chapters when hovering
+        if (_lastHoveredMapChapter >= 0 && _lastHoveredMapChapter <= SimulationWorld.TotalChapters &&
+            (includeLockedForClick || IsWorldMapChapterEnterable(_lastHoveredMapChapter)))
         {
             if (IsChapterHitByProbe(_lastHoveredMapChapter, probePos, extraPad: 4f))
                 return _lastHoveredMapChapter;
         }
 
-        // 4. Pixel-accurate cleaned building/terrain silhouette & label hit
+        // 4. Pixel-accurate cleaned building/terrain silhouette & label hit (locked stages have zero hover response!)
         for (int ch = 0; ch <= SimulationWorld.TotalChapters; ch++)
         {
+            if (!includeLockedForClick && !IsWorldMapChapterEnterable(ch)) continue;
             if (IsChapterHitByProbe(ch, probePos, extraPad: 0f))
             {
                 float d = probePos.DistanceTo(WorldMapLandmarkRects[ch].GetCenter());
@@ -12256,37 +14853,121 @@ public partial class MainGame : Node2D
             DrawString(_font, new Vector2(35f, vy - 1f), chStr, HorizontalAlignment.Left, -1, 32, new Color("#f97316"));
         }
 
-        // 2. Classic Hand-Inked Dark-Brown Dotted Trails connecting the exact 13 waypoint dots
-        for (int ei = 0; ei < WorldMapEdges.Length; ei++)
-        {
-            var edge = WorldMapEdges[ei];
-            Vector2 a = WorldMapTrailCenters[edge.A];
-            Vector2 b = WorldMapTrailCenters[edge.B];
-            bool segUnlocked = _world.IsChapterUnlocked(edge.B);
-            Color petTint = edge.B == 4 ? new Color("#0ea5e9") : (edge.B == 2 ? new Color("#a855f7") : new Color("#f59e0b"));
-            Color dotCol = segUnlocked ? (edge.IsPetBranch ? petTint : new Color("#2b1608")) : new Color(0.38f, 0.30f, 0.22f, 0.45f);
 
-            Vector2 mid = (a + b) * 0.5f + new Vector2(edge.Cx, edge.Cy);
-            float dist = a.DistanceTo(b);
-            int steps = Math.Clamp((int)(dist / 16f), 5, 16);
-            for (int s = 1; s < steps; s++)
-            {
-                float t = s / (float)steps;
-                float u = 1f - t;
-                Vector2 pt = u * u * a + 2f * u * t * mid + t * t * b;
-                DrawCircle(pt, 3.0f, dotCol);
-            }
-        }
 
         // Determine hovered landmark using pixel-accurate silhouette + waypoint + label picker with sticky hysteresis
         Vector2 probePos = (_demoRecordMode && _mousePos.LengthSquared() < 4f) ? WorldMapArtCenters[11] : _mousePos;
-        int hoveredCh = _codexModalOpen ? -1 : PickHoveredWorldMapChapter(probePos);
+        bool overSysDock = GetBottomSystemPlaqueRect(isWorldMap: true).Grow(12f).HasPoint(probePos);
+        int hoveredCh = (_codexModalOpen || _guideCompendiumOpen || overSysDock) ? -1 : PickHoveredWorldMapChapter(probePos);
         if (_gearAuditMode || _combatAuditMode)
         {
             for (int ch = 0; ch <= SimulationWorld.TotalChapters; ch++)
-                _mapPuzzleLift[ch] = (ch == hoveredCh) ? 1f : 0f;
+                _mapPuzzleLift[ch] = (IsWorldMapChapterEnterable(ch) && ch == hoveredCh) ? 1f : 0f;
         }
         float timeSec = _mapUiSec;
+
+        // 3a-0. Visual hierarchy pass across all 13 map shards:
+        //  - Locked/unenterable chapters recede softly into warm parchment sepia (zero hover lift, zero distraction!)
+        //  - Active Frontier Progress Shard(s) ("当前推进到的进度碎片") emit a warm breathing golden contour aura + floating star sparks!
+        for (int ch = 1; ch <= SimulationWorld.TotalChapters; ch++)
+        {
+            var lmTex = _texMapLandmark[ch];
+            if (lmTex == null) continue;
+            Rect2 baseR = WorldMapLandmarkRects[ch];
+            bool enterable = IsWorldMapChapterEnterable(ch);
+            if (!enterable)
+            {
+                // Calm muted sepia veil so locked chapters stay quiet until unlocked
+                DrawTextureRect(lmTex, baseR, false, new Color(0.76f, 0.71f, 0.65f, 0.56f));
+                continue;
+            }
+            if (IsWorldMapFrontierChapter(ch, out bool isPrimaryFrontier) && _mapPuzzleLift[ch] <= 0.05f)
+            {
+                var glowTex = _texMapLandmarkGlow[ch];
+                float breathe = 0.5f + 0.5f * MathF.Sin(timeSec * 3.1f + ch * 0.7f);
+                float sc = (isPrimaryFrontier ? 1.026f : 1.014f) + (isPrimaryFrontier ? 0.012f : 0.007f) * breathe;
+                float floatDy = (isPrimaryFrontier ? -3.5f : -2.0f) - (isPrimaryFrontier ? 1.6f : 0.8f) * breathe;
+                Vector2 c = baseR.GetCenter();
+                Rect2 frontR = new(
+                    c.X - baseR.Size.X * 0.5f * sc,
+                    c.Y - baseR.Size.Y * 0.5f * sc + floatDy,
+                    baseR.Size.X * sc,
+                    baseR.Size.Y * sc);
+
+                if (_texSoftRadialGlow != null)
+                {
+                    Color poolCol = isPrimaryFrontier
+                        ? new Color(1.0f, 0.78f, 0.18f, 0.24f + 0.12f * breathe)
+                        : new Color(0.98f, 0.82f, 0.32f, 0.14f + 0.08f * breathe);
+                    DrawTextureRect(_texSoftRadialGlow, new Rect2(c.X - baseR.Size.X * 0.44f, baseR.End.Y - 22f, baseR.Size.X * 0.88f, 28f), false, poolCol);
+                }
+                DrawTextureRect(lmTex, new Rect2(frontR.Position + new Vector2(2.5f, 6.5f), frontR.Size), false, new Color(0.08f, 0.04f, 0.01f, isPrimaryFrontier ? 0.26f : 0.18f));
+                if (glowTex != null)
+                {
+                    float padOuter = isPrimaryFrontier ? (6.5f + 2.5f * breathe) : (4.0f + 1.5f * breathe);
+                    DrawTextureRect(glowTex, new Rect2(frontR.Position - new Vector2(padOuter, padOuter), frontR.Size + new Vector2(padOuter * 2f, padOuter * 2f)), false,
+                        isPrimaryFrontier ? new Color(1.0f, 0.68f, 0.12f, 0.54f + 0.22f * breathe) : new Color(1.0f, 0.80f, 0.25f, 0.32f + 0.16f * breathe));
+                    DrawTextureRect(glowTex, new Rect2(frontR.Position - new Vector2(2.5f, 2.5f), frontR.Size + new Vector2(5f, 5f)), false,
+                        new Color(1.0f, 0.96f, 0.60f, isPrimaryFrontier ? (0.82f + 0.14f * breathe) : 0.58f));
+                }
+                DrawTextureRect(lmTex, frontR, false, isPrimaryFrontier ? new Color(1.09f, 1.05f, 0.95f, 1f) : new Color(1.04f, 1.02f, 0.96f, 1f));
+
+                // Delicate twinkling golden star-sparks around the active Frontier Progress Shard
+                int sparkCnt = isPrimaryFrontier ? 3 : 2;
+                for (int si = 0; si < sparkCnt; si++)
+                {
+                    float ang = timeSec * 1.15f + si * (MathF.Tau / sparkCnt) + ch;
+                    Vector2 spPos = c + new Vector2(MathF.Cos(ang) * (baseR.Size.X * 0.34f), MathF.Sin(ang) * (baseR.Size.Y * 0.24f) - 8f + floatDy);
+                    float spPulse = 0.55f + 0.45f * MathF.Sin(timeSec * 4.2f + si * 2.1f);
+                    DrawFlashStar4(spPos, (isPrimaryFrontier ? 6.2f : 4.6f) * spPulse + 2f, 1.8f,
+                        new Color(1f, 0.72f, 0.16f, 0.85f * spPulse), new Color(1f, 0.98f, 0.82f, 0.95f * spPulse), timeSec + si);
+                }
+            }
+        }
+
+        // 2b. Crisp Hand-Inked Double-Line Sepia Roads + Equidistant Route Markers (drawn above muted/frontier base tiles so road lines never get veiled!)
+        for (int ei = 0; ei < WorldMapRoadPolylines.Length; ei++)
+        {
+            var edge = WorldMapRoadPolylines[ei];
+            bool segUnlocked = _world.IsChapterUnlocked(edge.B);
+            Color petTint = edge.B == 4 ? new Color("#0284c7") : (edge.B == 2 ? new Color("#9333ea") : new Color("#d97706"));
+            Color dotCol = segUnlocked ? (edge.IsPetBranch ? petTint : new Color("#3b1d0a")) : new Color(0.38f, 0.30f, 0.22f, 0.32f);
+
+            var splinePts = CachedWorldMapRoadSplines[ei];
+            int paintCount = (edge.A == 1 && edge.B == 4) ? Math.Min(splinePts.Length, 26) : splinePts.Length;
+            float railAlpha = segUnlocked ? 0.76f : 0.38f;
+            for (int i = 0; i < paintCount - 1; i++)
+            {
+                Vector2 pA = splinePts[i];
+                Vector2 pB = splinePts[i + 1];
+                Vector2 dir = (pB - pA).Normalized();
+                Vector2 nrm = new(-dir.Y, dir.X);
+                DrawLine(pA, pB, new Color(0.88f, 0.77f, 0.60f, segUnlocked ? 0.56f : 0.24f), 8.6f, true);
+                if ((i % 9) != 8)
+                {
+                    DrawLine(pA + nrm * 4.8f, pB + nrm * 4.8f, new Color(0.35f, 0.22f, 0.12f, railAlpha), 1.6f, true);
+                    DrawLine(pA - nrm * 4.8f, pB - nrm * 4.8f, new Color(0.35f, 0.22f, 0.12f, railAlpha), 1.6f, true);
+                }
+            }
+
+            float accum = 0f;
+            for (int i = 1; i < splinePts.Length; i++)
+            {
+                accum += splinePts[i].DistanceTo(splinePts[i - 1]);
+                if (accum >= 15.5f && splinePts[i].DistanceTo(WorldMapTrailCenters[edge.A]) > 10f && splinePts[i].DistanceTo(WorldMapTrailCenters[edge.B]) > 10f)
+                {
+                    accum = 0f;
+                    if (segUnlocked && _texSoftRadialGlow != null)
+                        DrawTextureRect(_texSoftRadialGlow, new Rect2(splinePts[i].X - 5f, splinePts[i].Y - 5f, 10f, 10f), false, new Color(1f, 0.86f, 0.42f, edge.IsPetBranch ? 0.36f : 0.25f));
+                    DrawCircle(splinePts[i], segUnlocked ? 2.5f : 1.9f, dotCol);
+                }
+            }
+        }
+        if (_mapWalkActive && _mapWalkPath.Count >= 2)
+        {
+            for (int i = 1; i < _mapWalkPath.Count; i++)
+                DrawLine(_mapWalkPath[i - 1], _mapWalkPath[i], new Color(1f, 0.84f, 0.24f, 0.78f), 3.4f, true);
+        }
 
         // 3a. Subtle small ink-trail waypoint nodes
         for (int ch = 0; ch <= SimulationWorld.TotalChapters; ch++)
@@ -12390,33 +15071,86 @@ public partial class MainGame : Node2D
             if (ch == 4 || ch == 2 || ch == 12)
             {
                 string petTag = ch == 4 ? "水精灵" : (ch == 2 ? "暗精灵" : "石精灵");
-                Color tagCol = ch == 4 ? new Color("#0369a1") : (ch == 2 ? new Color("#6b21a8") : new Color("#b45309"));
+                Color tagTint = ch == 4 ? new Color(0.76f, 0.94f, 1.08f, 0.98f) : (ch == 2 ? new Color(0.96f, 0.80f, 1.08f, 0.98f) : new Color(1.06f, 0.94f, 0.78f, 0.98f));
                 float measuredW = _font.GetStringSize(shortName, HorizontalAlignment.Left, -1, fSize).X;
                 float tagX = lp.X + measuredW + 6f;
-                Rect2 tr = new(tagX, lp.Y - 12f, 42f, 15f);
-                DrawChamferedPlaque(tr, 3.5f, tagCol);
-                DrawChamferedOutline(tr, 3.5f, new Color("#fde047"), 1.0f);
-                DrawStringShadow(new Vector2(tr.Position.X, tr.Position.Y + 11.5f), petTag, 9, Colors.White, HorizontalAlignment.Center, tr.Size.X);
+                Rect2 tr = new(tagX, lp.Y - 12.5f, 46f, 16f);
+                DrawThreeSliceHoriz(_texUiBtnGold, tr, 24f, 6f, tagTint);
+                DrawStringShadow(new Vector2(tr.Position.X, tr.Position.Y + 11.8f), petTag, 9, new Color("#fffbeb"), HorizontalAlignment.Center, tr.Size.X);
             }
 
-            if (current)
+            if (IsWorldMapFrontierChapter(ch, out bool isPrimFront))
             {
-                Vector2 pinC = WorldMapArtCenters[ch] + new Vector2(0f, -46f - lift * 7f);
-                DrawCircle(pinC + new Vector2(0f, 2f), 14f, new Color(0f, 0f, 0f, 0.40f));
-                DrawCircle(pinC, 14f, new Color("#14532d"));
-                var heroSh = (_world.Players.Count > 0 && _world.Players[0].Class == PlayerClass.Mage) ? _sheetMage : _sheetSwordsman;
+                float badgeBob = MathF.Sin(timeSec * 3.2f + ch) * 2.0f;
+                float badgeW = isPrimFront ? 76f : 62f;
+                Vector2 badgeCenter = WorldMapArtCenters[ch] + new Vector2(0f, (current ? -74f : -46f) - lift * 7f + badgeBob);
+                Rect2 badgeR = new(badgeCenter.X - badgeW * 0.5f, badgeCenter.Y - 10f, badgeW, 20f);
+                if (_texSoftRadialGlow != null && isPrimFront)
+                    DrawTextureRect(_texSoftRadialGlow, badgeR.Grow(8f), false, new Color(1f, 0.80f, 0.22f, 0.40f));
+                DrawThreeSliceHoriz(isPrimFront ? _texUiBtnGold : _texUiBtnDark, badgeR, 26f, 6f);
+                string frontTxt = isPrimFront ? "★ 当前目标" : "✦ 新解锁";
+                DrawStringShadow(new Vector2(badgeR.Position.X + 2f, badgeR.Position.Y + 14.5f), frontTxt, 10,
+                    isPrimFront ? new Color("#fef9c3") : new Color("#fde68a"), HorizontalAlignment.Center, badgeR.Size.X - 4f);
+            }
+
+            if (current && !_mapWalkActive)
+            {
+                Vector2 roadFoot = WorldMapTrailCenters[ch] + new Vector2(0f, -2f);
+                DrawPerspectiveEllipseFilled(roadFoot, 13f, 4.5f, new Color(0f, 0f, 0f, 0.32f));
+                if (_texSoftRadialGlow != null)
+                    DrawTextureRect(_texSoftRadialGlow, new Rect2(roadFoot.X - 20f, roadFoot.Y - 36f, 40f, 40f), false, new Color(0.30f, 0.95f, 0.55f, 0.38f));
+                var heroSh = _world.Players.Count > 0 ? GetHeroBaseSheet(_world.Players[0].Class) : _sheetSwordsman;
                 if (heroSh != null)
                 {
-                    float fw = heroSh.GetWidth() / 5f;
+                    int hTot = Math.Max(5, heroSh.GetWidth() / Math.Max(1, heroSh.GetHeight()));
+                    float fw = heroSh.GetWidth() / (float)hTot;
                     float fh = heroSh.GetHeight();
-                    DrawTextureRectRegion(heroSh, new Rect2(pinC.X - 11f, pinC.Y - 12f, 22f, 22f), new Rect2(fw * 0.14f, fh * 0.04f, fw * 0.72f, fh * 0.72f));
+                    float bob = MathF.Sin(timeSec * 3.8f) * 1.4f;
+                    DrawTextureRectRegion(heroSh, new Rect2(roadFoot.X - 18f, roadFoot.Y - 35f + bob, 36f, 36f), new Rect2(0f, 0f, fw, fh));
                 }
-                DrawArc(pinC, 14f, 0f, MathF.Tau, 24, new Color("#4ade80"), 2.2f);
             }
         }
 
-        // 3d. Hand-Painted Carved-Mahogany & Brass Scroll Clasps + Faceted Ruby Close Medallion mounted along the top rim of the scroll!
+        if (_mapWalkActive && _mapWalkPath.Count >= 2)
+        {
+            float prog = Math.Clamp(_mapWalkElapsed / MathF.Max(0.05f, _mapWalkDuration), 0f, 1f);
+            float targetDist = prog * _mapWalkTotalLen;
+            Vector2 curPt = _mapWalkPath[0];
+            bool faceLeft = false;
+            float walked = 0f;
+            for (int i = 1; i < _mapWalkPath.Count; i++)
+            {
+                float seg = _mapWalkPath[i].DistanceTo(_mapWalkPath[i - 1]);
+                if (walked + seg >= targetDist || i == _mapWalkPath.Count - 1)
+                {
+                    float u = seg > 0.001f ? Math.Clamp((targetDist - walked) / seg, 0f, 1f) : 1f;
+                    curPt = _mapWalkPath[i - 1].Lerp(_mapWalkPath[i], u);
+                    float dx = _mapWalkPath[i].X - _mapWalkPath[i - 1].X;
+                    if (MathF.Abs(dx) > 0.2f) faceLeft = dx < 0f;
+                    break;
+                }
+                walked += seg;
+            }
+            DrawPerspectiveEllipseFilled(curPt, 14f, 4.8f, new Color(0f, 0f, 0f, 0.34f));
+            if (_texSoftRadialGlow != null)
+                DrawTextureRect(_texSoftRadialGlow, new Rect2(curPt.X - 22f, curPt.Y - 38f, 44f, 44f), false, new Color(1f, 0.88f, 0.32f, 0.45f));
+            var heroSh = _world.Players.Count > 0 ? GetHeroBaseSheet(_world.Players[0].Class) : _sheetSwordsman;
+            if (heroSh != null)
+            {
+                int hTot = Math.Max(5, heroSh.GetWidth() / Math.Max(1, heroSh.GetHeight()));
+                float fw = heroSh.GetWidth() / (float)hTot;
+                float fh = heroSh.GetHeight();
+                int walkFrame = 1 + (((int)MathF.Floor(_mapWalkElapsed * 15f)) & 1);
+                float hop = -MathF.Abs(MathF.Sin(_mapWalkElapsed * 18f)) * 3.2f;
+                Rect2 dst = new(curPt.X - 19f, curPt.Y - 37f + hop, faceLeft ? -38f : 38f, 38f);
+                if (faceLeft) dst = new Rect2(curPt.X + 19f, curPt.Y - 37f + hop, -38f, 38f);
+                DrawTextureRectRegion(heroSh, dst, new Rect2(walkFrame * fw, 0f, fw, fh));
+            }
+        }
+
+        // 3d. Hand-Painted Carved-Mahogany & Brass Scroll Clasps + Bottom-Right Gold Medallion System Dock!
         DrawWorldMapSculptedHeaderClasps();
+        DrawBottomRightSystemMedallionDock(isWorldMap: true);
 
         // 4. Mouse-Following Compact Stage Hover Tooltip (ONLY shown when hovering a stage landmark!)
         if (hoveredCh >= 0 && !_codexModalOpen)
@@ -12436,78 +15170,79 @@ public partial class MainGame : Node2D
             DrawTextureRect(_texUiMapDiffClasp, WorldMapDiffClaspRect, false);
         }
 
-        Rect2 innerParchSrc = _texUiSlotCell != null
-            ? new Rect2(_texUiSlotCell.GetWidth() * 0.14f, _texUiSlotCell.GetHeight() * 0.14f, _texUiSlotCell.GetWidth() * 0.72f, _texUiSlotCell.GetHeight() * 0.72f)
-            : default;
-
         for (int di = 0; di < 4; di++)
         {
             StageDifficulty td = (StageDifficulty)di;
             Rect2 sock = GetWorldMapDifficultyTabRect(di);
             bool active = (_world.CurrentDifficulty == td);
             bool selectable = _world.IsDifficultyGloballySelectable(td);
-            bool hov = !_codexModalOpen && sock.HasPoint(_mousePos);
+            bool hov = !_codexModalOpen && !_guideCompendiumOpen && sock.HasPoint(_mousePos);
 
-            (Color glazeTint, Color glowCol, Color rimCol, Color titleCol, string subTag) = td switch
+            (Texture2D? btnTex, Color btnMod, Color glowCol, Color titleCol, string subTag) = td switch
             {
-                StageDifficulty.Easy => (new Color(0.22f, 0.56f, 0.34f, 0.92f), new Color(0.30f, 0.95f, 0.55f, 0.34f), new Color("#4ade80"), new Color("#ecfdf5"), "金币/掉宝 ×0.8"),
-                StageDifficulty.Hard => (new Color(0.68f, 0.28f, 0.10f, 0.94f), new Color(1.00f, 0.56f, 0.16f, 0.38f), new Color("#fb923c"), new Color("#fff7ed"), "掉宝×1.25 金×1.45"),
-                StageDifficulty.Hell => (new Color(0.64f, 0.14f, 0.16f, 0.95f), new Color(1.00f, 0.26f, 0.26f, 0.40f), new Color("#f87171"), new Color("#fef2f2"), "掉宝×1.50 金×2.0"),
-                _                    => (new Color(0.58f, 0.38f, 0.14f, 0.92f), new Color(1.00f, 0.84f, 0.26f, 0.34f), new Color("#fde047"), new Color("#fefce8"), "标准基准 ×1.0")
+                StageDifficulty.Easy => (_texUiBtnGold,    new Color(0.82f, 1.08f, 0.86f, 1f), new Color(0.30f, 0.95f, 0.55f, 0.34f), new Color("#ecfdf5"), "金币/掉宝 ×0.8"),
+                StageDifficulty.Hard => (_texUiBtnGold,    new Color(1.10f, 0.92f, 0.76f, 1f), new Color(1.00f, 0.56f, 0.16f, 0.38f), new Color("#fff7ed"), "掉宝×1.25 金×1.45"),
+                StageDifficulty.Hell => (_texUiBtnCrimson, new Color(1.10f, 0.95f, 0.95f, 1f), new Color(1.00f, 0.26f, 0.26f, 0.40f), new Color("#fef2f2"), "掉宝×1.50 金×2.0"),
+                _                    => (_texUiBtnGold,    Colors.White,                       new Color(1.00f, 0.84f, 0.26f, 0.34f), new Color("#fefce8"), "标准基准 ×1.0")
             };
 
-            Rect2 fillR = sock.Grow(-1.5f);
-            if (_texUiSlotCell != null)
-            {
-                Color cellMod = active ? glazeTint : (selectable ? (hov ? new Color(0.42f, 0.27f, 0.15f, 0.78f) : new Color(0.26f, 0.16f, 0.09f, 0.65f)) : new Color(0.16f, 0.13f, 0.11f, 0.55f));
-                DrawTextureRectRegion(_texUiSlotCell, fillR, innerParchSrc, cellMod);
-            }
             if (active && _texSoftRadialGlow != null)
-                DrawTextureRect(_texSoftRadialGlow, sock.Grow(4f), false, glowCol);
+                DrawTextureRect(_texSoftRadialGlow, sock.Grow(5f), false, glowCol);
 
+            Rect2 btnR = sock.Grow(-1f);
             if (active)
-                DrawChamferedOutline(sock.Grow(-0.5f), 4f, rimCol, 1.8f);
-            else if (hov && selectable)
-                DrawChamferedOutline(sock.Grow(-0.5f), 4f, new Color(0.95f, 0.78f, 0.32f, 0.75f), 1.2f);
+                DrawThreeSliceHoriz(btnTex, btnR, 32f, 10f, btnMod);
+            else if (selectable)
+                DrawThreeSliceHoriz(_texUiBtnDark, btnR, 32f, 10f, hov ? new Color(1.16f, 1.08f, 0.96f, 0.98f) : new Color(0.95f, 0.90f, 0.84f, 0.92f));
+            else
+                DrawThreeSliceHoriz(_texUiBtnDisabled, btnR, 32f, 10f, new Color(0.84f, 0.80f, 0.76f, 0.82f));
 
             string mainLbl = SimulationWorld.GetDifficultyLabel(td);
             Color mainCol = active ? titleCol : (selectable ? new Color("#f3e5c8") : new Color("#8c8275"));
             Color subCol = active ? new Color("#fde68a") : (selectable ? new Color("#cbb592") : new Color("#6e655c"));
             DrawStringShadow(new Vector2(sock.Position.X + 2f, sock.Position.Y + 15.5f), mainLbl, 13, mainCol, HorizontalAlignment.Center, sock.Size.X - 4f);
-            DrawStringShadow(new Vector2(sock.Position.X + 2f, sock.Position.Y + 29.0f), subTag, 8, subCol, HorizontalAlignment.Center, sock.Size.X - 4f);
+            DrawStringShadow(new Vector2(sock.Position.X + 2f, sock.Position.Y + 28.5f), subTag, 8, subCol, HorizontalAlignment.Center, sock.Size.X - 4f);
 
-            // Hand-painted filigree brass padlock on locked tiers (ZERO ugly "锁·" text!)
             if (!selectable && _texUiSlotLock != null)
                 DrawTextureRect(_texUiSlotLock, new Rect2(sock.End.X - 16f, sock.Position.Y + 2f, 13f, 13f), false, new Color(0.92f, 0.84f, 0.70f, 0.92f));
         }
 
-        // B. Top-Left Shoulder: 2-Slot Carved Mahogany & Brass Utility Clasp (怪物图鉴 | 全图解锁)
+        // B. Top-Left Shoulder: 2-Slot Carved Mahogany & Brass Utility Clasp (冒险图鉴 | 征途进度) — Painted 3-Slice Wood/Gold Plaques!
         if (_texUiMapUtilClasp != null)
         {
             DrawTextureRect(_texUiMapUtilClasp, new Rect2(WorldMapUtilClaspRect.Position + new Vector2(0f, 4f), WorldMapUtilClaspRect.Size), false, new Color(0f, 0f, 0f, 0.45f));
             DrawTextureRect(_texUiMapUtilClasp, WorldMapUtilClaspRect, false);
         }
         {
-            bool hovCodex = !_codexModalOpen && BtnMapCodexRect.HasPoint(_mousePos);
-            if (_texUiSlotCell != null)
-                DrawTextureRectRegion(_texUiSlotCell, BtnMapCodexRect.Grow(-1.5f), innerParchSrc, hovCodex ? new Color(0.52f, 0.34f, 0.16f, 0.86f) : new Color(0.32f, 0.20f, 0.11f, 0.72f));
-            if (hovCodex)
-                DrawChamferedOutline(BtnMapCodexRect.Grow(-0.5f), 3.5f, new Color("#fde047"), 1.3f);
-            if (_iconHudMap != null)
-                DrawTextureRect(_iconHudMap, new Rect2(BtnMapCodexRect.Position.X + 5f, BtnMapCodexRect.Position.Y + 6f, 18f, 18f), false);
-            DrawStringShadow(new Vector2(BtnMapCodexRect.Position.X + 24f, BtnMapCodexRect.Position.Y + 13.5f), "冒险图鉴", 10, new Color("#fef3c7"), HorizontalAlignment.Center, 54f);
-            DrawStringShadow(new Vector2(BtnMapCodexRect.Position.X + 24f, BtnMapCodexRect.Position.Y + 25.0f), $"{_world.DefeatedCodexIds.Count}/{CodexCatalog.All.Length} 激活", 8, new Color("#fde047"), HorizontalAlignment.Center, 54f);
+            bool hovCodex = !_codexModalOpen && !_guideCompendiumOpen && BtnMapCodexRect.HasPoint(_mousePos);
+            DrawThreeSliceHoriz(hovCodex ? _texUiBtnGold : _texUiBtnDark, BtnMapCodexRect.Grow(-0.5f), 28f, 9f,
+                hovCodex ? new Color(1.08f, 1.04f, 0.96f, 1f) : new Color(0.96f, 0.92f, 0.86f, 0.95f));
+            var codexIco = _texMedallionCodex ?? _iconHudMap;
+            if (codexIco != null)
+                DrawTextureRect(codexIco, new Rect2(BtnMapCodexRect.Position.X + 5f, BtnMapCodexRect.Position.Y + 5f, 20f, 20f), false);
+            DrawStringShadow(new Vector2(BtnMapCodexRect.Position.X + 25f, BtnMapCodexRect.Position.Y + 13.5f), "冒险图鉴", 10, new Color("#fef3c7"), HorizontalAlignment.Center, 53f);
+            DrawStringShadow(new Vector2(BtnMapCodexRect.Position.X + 25f, BtnMapCodexRect.Position.Y + 24.5f), $"{_world.DefeatedCodexIds.Count}/{CodexCatalog.All.Length} 激活", 8, new Color("#fde047"), HorizontalAlignment.Center, 53f);
 
-            bool hovUnlock = !_codexModalOpen && BtnMapUnlockAllRect.HasPoint(_mousePos);
-            bool allOpen = _world.AllDifficultiesSandboxUnlocked && _world.HighestUnlockedChapter >= SimulationWorld.TotalChapters;
-            if (_texUiSlotCell != null)
-                DrawTextureRectRegion(_texUiSlotCell, BtnMapUnlockAllRect.Grow(-1.5f), innerParchSrc,
-                    allOpen ? new Color(0.24f, 0.48f, 0.28f, 0.85f) : (hovUnlock ? new Color(0.52f, 0.34f, 0.16f, 0.86f) : new Color(0.32f, 0.20f, 0.11f, 0.72f)));
-            if (hovUnlock || allOpen)
-                DrawChamferedOutline(BtnMapUnlockAllRect.Grow(-0.5f), 3.5f, allOpen ? new Color("#86efac") : new Color("#fde047"), 1.3f);
-            DrawFlashStar4(new Vector2(BtnMapUnlockAllRect.Position.X + 14f, BtnMapUnlockAllRect.GetCenter().Y), 6.5f, 2.2f, new Color("#f59e0b"), new Color("#fef9c3"));
-            DrawStringShadow(new Vector2(BtnMapUnlockAllRect.Position.X + 23f, BtnMapUnlockAllRect.Position.Y + 13.5f), allOpen ? "全图已开" : "全图解锁", 10, allOpen ? new Color("#dcfce7") : new Color("#fef3c7"), HorizontalAlignment.Center, 55f);
-            DrawStringShadow(new Vector2(BtnMapUnlockAllRect.Position.X + 23f, BtnMapUnlockAllRect.Position.Y + 25.0f), "13关+四难度", 8, new Color("#d6c2a3"), HorizontalAlignment.Center, 55f);
+            if (IsSandboxUnlockButtonVisible)
+            {
+                bool hovUnlock = !_codexModalOpen && !_guideCompendiumOpen && BtnMapUnlockAllRect.HasPoint(_mousePos);
+                bool allOpen = _world.AllDifficultiesSandboxUnlocked && _world.HighestUnlockedChapter >= SimulationWorld.TotalChapters;
+                DrawThreeSliceHoriz((hovUnlock || allOpen) ? _texUiBtnGold : _texUiBtnDark, BtnMapUnlockAllRect.Grow(-0.5f), 28f, 9f,
+                    allOpen ? new Color(0.84f, 1.08f, 0.88f, 1f) : Colors.White);
+                DrawFlashStar4(new Vector2(BtnMapUnlockAllRect.Position.X + 14f, BtnMapUnlockAllRect.GetCenter().Y), 6.2f, 2.1f, new Color("#f59e0b"), new Color("#fef9c3"));
+                DrawStringShadow(new Vector2(BtnMapUnlockAllRect.Position.X + 23f, BtnMapUnlockAllRect.Position.Y + 13.5f), allOpen ? "全图已开" : "沙盒全开", 10, allOpen ? new Color("#dcfce7") : new Color("#fef3c7"), HorizontalAlignment.Center, 55f);
+                DrawStringShadow(new Vector2(BtnMapUnlockAllRect.Position.X + 23f, BtnMapUnlockAllRect.Position.Y + 24.5f), "13关+四难度", 8, new Color("#fde68a"), HorizontalAlignment.Center, 55f);
+            }
+            else
+            {
+                int clearedTierCnt = 0;
+                for (int cIdx = 1; cIdx <= SimulationWorld.TotalChapters; cIdx++)
+                    if (_world.HasClearedChapterAtDifficulty(cIdx, _world.CurrentDifficulty)) clearedTierCnt++;
+                DrawThreeSliceHoriz(_texUiBtnDark, BtnMapUnlockAllRect.Grow(-0.5f), 28f, 9f, new Color(0.95f, 0.90f, 0.84f, 0.95f));
+                DrawFlashStar4(new Vector2(BtnMapUnlockAllRect.Position.X + 13f, BtnMapUnlockAllRect.GetCenter().Y), 5.6f, 1.9f, new Color("#eab308"), new Color("#fef9c3"));
+                DrawStringShadow(new Vector2(BtnMapUnlockAllRect.Position.X + 22f, BtnMapUnlockAllRect.Position.Y + 13.5f), $"{SimulationWorld.GetDifficultyLabel(_world.CurrentDifficulty)}征途", 10, new Color("#fef3c7"), HorizontalAlignment.Center, 56f);
+                DrawStringShadow(new Vector2(BtnMapUnlockAllRect.Position.X + 22f, BtnMapUnlockAllRect.Position.Y + 24.5f), $"{clearedTierCnt}/{SimulationWorld.TotalChapters} 关已克", 8, new Color("#86efac"), HorizontalAlignment.Center, 56f);
+            }
         }
 
         // C. Top-Right Scroll Roller Pin: Hand-Painted Faceted Ruby & Gold Close Medallion (✕)
@@ -12618,7 +15353,9 @@ public partial class MainGame : Node2D
             }
         }
         tx = Math.Clamp(tx, 110f, 1264f - boxW);
-        ty = Math.Clamp(ty, 50f, 668f - boxH);
+        Rect2 mapSysDock = GetBottomSystemPlaqueRect(isWorldMap: true);
+        float maxTy = (tx + boxW > mapSysDock.Position.X - 8f) ? (mapSysDock.Position.Y - 10f - boxH) : (704f - boxH);
+        ty = Math.Clamp(ty, 50f, MathF.Max(50f, maxTy));
 
         Rect2 box = new(tx, ty, boxW, boxH);
         DrawCompactPopupTooltipFrame(box, accentCol, headerH: headerH);
@@ -12691,9 +15428,9 @@ public partial class MainGame : Node2D
         }
 
         DrawStringShadow(new Vector2(420f, 118f), $"冒险王怪物图鉴  ({_world.DefeatedCodexIds.Count}/{CodexCatalog.All.Length})", 20, new Color("#fef08a"), HorizontalAlignment.Center, 440f);
-        Rect2 codexRubyClose = new(1024f, 108f, 48f, 48f);
-        if (codexRubyClose.HasPoint(_mousePos) || BtnCodexCloseRect.HasPoint(_mousePos))
-            DrawArc(new Vector2(1048f, 132f), 22f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.90f), 2.2f);
+        Rect2 codexRubyClose = GetModalRubyCloseRect(panel);
+        if (codexRubyClose.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, codexRubyClose.Grow(6f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
         int unlockedCnt = _world.DefeatedCodexIds.Count;
         int bonusAtk = unlockedCnt * (int)CodexCatalog.AtkPerEntry;
@@ -12728,7 +15465,12 @@ public partial class MainGame : Node2D
                 float fw = mobSheet.GetWidth() / (float)frames;
                 float fh = mobSheet.GetHeight();
                 Color mobMod = unlocked ? Colors.White : new Color(0.08f, 0.05f, 0.03f, 0.78f);
-                DrawTextureRectRegion(mobSheet, new Rect2(iconSlot.Position.X + 6f, iconSlot.Position.Y + 6f, 52f, 52f), new Rect2(fw * 0.08f, fh * 0.05f, fw * 0.84f, fh * 0.86f), mobMod);
+                float srcW = fw * 0.86f, srcH = fh * 0.86f;
+                float aspect = srcW / MathF.Max(1f, srcH);
+                float dstW = aspect >= 1f ? 52f : (52f * aspect);
+                float dstH = aspect >= 1f ? (52f / aspect) : 52f;
+                Rect2 dstR = new(iconSlot.GetCenter().X - dstW * 0.5f, iconSlot.GetCenter().Y - dstH * 0.5f, dstW, dstH);
+                DrawTextureRectRegion(mobSheet, dstR, new Rect2(fw * 0.07f, fh * 0.06f, srcW, srcH), mobMod);
             }
 
             float tx = card.Position.X + 78f;
@@ -12750,6 +15492,10 @@ public partial class MainGame : Node2D
         _updater?.Dispose();
         foreach (var tex in _equippedSheetCache.Values) tex?.Dispose();
         _equippedSheetCache.Clear();
+        foreach (var tex in _equippedLocoSheetCache.Values) tex?.Dispose();
+        _equippedLocoSheetCache.Clear();
+        foreach (var tex in _redBodyAuraCache.Values) tex?.Dispose();
+        _redBodyAuraCache.Clear();
         _font?.Dispose();
         _font = null!;
         base._ExitTree();

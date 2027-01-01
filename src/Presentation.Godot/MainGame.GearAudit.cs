@@ -26,7 +26,7 @@ public partial class MainGame
 
     private void InitGearAuditIfEnabled()
     {
-        if (System.Environment.GetEnvironmentVariable("SHENBING_PASS49_VERIFY") == "1")
+if (System.Environment.GetEnvironmentVariable("SHENBING_PASS49_VERIFY") == "1")
         {
             _gearAuditMode = true;
             _pass49VerifyMode = true;
@@ -317,7 +317,7 @@ public partial class MainGame
             while (_world.CurrentWave < _world.TotalWaves)
             {
                 _world.Enemies.Clear();
-                float trigX = _world.CurrentWave == 1 ? 1050f : 1950f;
+                float trigX = _world.GetWaveAdvanceTriggerX(_world.CurrentWave) + 40f;
                 p1.Pos = new Vec2(trigX, SimulationWorld.GroundY - p1.Height);
                 _world.StepTick(default, default);
             }
@@ -426,7 +426,7 @@ public partial class MainGame
             while (_world.CurrentWave < _world.TotalWaves)
             {
                 _world.Enemies.Clear();
-                float trigX = _world.CurrentWave == 1 ? 1050f : 1950f;
+                float trigX = _world.GetWaveAdvanceTriggerX(_world.CurrentWave) + 40f;
                 p1.Pos = new Vec2(trigX, SimulationWorld.GroundY - p1.Height);
                 _world.StepTick(default, default);
             }
@@ -1538,10 +1538,10 @@ public partial class MainGame
             _mode = ScreenMode.Playing;
             _world.IsPaused = false;
             _world.LoadChapter(7);
-            for (int guard = 0; guard < 8 && _world.CurrentWave < 3; guard++)
+            for (int guard = 0; guard < 12 && _world.CurrentWave < _world.TotalWaves; guard++)
             {
                 _world.Enemies.Clear();
-                float advX = _world.CurrentWave == 1 ? 1060f : 1960f;
+                float advX = _world.GetWaveAdvanceTriggerX(_world.CurrentWave) + 40f;
                 _world.Players[0].Pos = new Vec2(advX, SimulationWorld.GroundY - 42f);
                 if (_world.Players.Count > 1)
                     _world.Players[1].Pos = new Vec2(advX - 60f, SimulationWorld.GroundY - 42f);
@@ -1580,10 +1580,10 @@ public partial class MainGame
         System.IO.Directory.CreateDirectory(outDir);
         void AdvanceToBossWave()
         {
-            for (int guard = 0; guard < 8 && _world.CurrentWave < 3; guard++)
+            for (int guard = 0; guard < 12 && _world.CurrentWave < _world.TotalWaves; guard++)
             {
                 _world.Enemies.Clear();
-                float advX = _world.CurrentWave == 1 ? 1060f : 1960f;
+                float advX = _world.GetWaveAdvanceTriggerX(_world.CurrentWave) + 40f;
                 _world.Players[0].Pos = new Vec2(advX, SimulationWorld.GroundY - 42f);
                 if (_world.Players.Count > 1)
                     _world.Players[1].Pos = new Vec2(advX - 60f, SimulationWorld.GroundY - 42f);
@@ -1837,7 +1837,7 @@ public partial class MainGame
             while (_world.CurrentWave < _world.TotalWaves)
             {
                 _world.Enemies.Clear();
-                float tx = _world.CurrentWave == 1 ? 1050f : 1950f;
+                float tx = _world.GetWaveAdvanceTriggerX(_world.CurrentWave) + 40f;
                 for (int pi = 0; pi < _world.Players.Count; pi++)
                     _world.Players[pi].Pos = new Vec2(tx, SimulationWorld.GroundY - _world.Players[pi].Height);
                 _world.StepTick(in empty, in empty);
@@ -1956,12 +1956,12 @@ public partial class MainGame
             _world.Projectiles.Add(new ProjectileEntity
             {
                 Active = true, OwnerPlayerIndex = 1, IsMagical = true, Style = "arcane",
-                Pos = new Vec2(1065f, 468f), Vel = new Vec2(16f, -6.4f), Radius = 13f, LifeTicks = 40
+                Pos = new Vec2(1065f, SimulationWorld.GroundY - 18f), Vel = new Vec2(16f, 0f), Radius = 13f, LifeTicks = 40
             });
             _world.Projectiles.Add(new ProjectileEntity
             {
                 Active = true, OwnerPlayerIndex = 1, IsMagical = true, Style = "arcane",
-                Pos = new Vec2(1210f, 402f), Vel = new Vec2(16f, -6.4f), Radius = 13f, LifeTicks = 40
+                Pos = new Vec2(1210f, SimulationWorld.GroundY - 18f), Vel = new Vec2(16f, 0f), Radius = 13f, LifeTicks = 40
             });
             _bursts.Clear();
             _bursts.Add(new VfxBurst { Kind = "god_nightfall_fang", Pos = new Vector2(1084f, SimulationWorld.GroundY - 22f), Radius = 58f, Facing = 1, Ticks = 5, MaxTicks = 18 });
@@ -2030,7 +2030,7 @@ public partial class MainGame
             while (_world.CurrentWave < _world.TotalWaves)
             {
                 _world.Enemies.Clear();
-                float tx = _world.CurrentWave == 1 ? 1050f : 1950f;
+                float tx = _world.GetWaveAdvanceTriggerX(_world.CurrentWave) + 40f;
                 for (int pi = 0; pi < _world.Players.Count; pi++)
                     _world.Players[pi].Pos = new Vec2(tx, SimulationWorld.GroundY - _world.Players[pi].Height);
                 _world.StepTick(in empty, in empty);
@@ -3052,6 +3052,15 @@ public partial class MainGame
     private InputFrame BuildRoyalPetsLiveInput(int idx)
     {
         InputFrame f = default;
+        if (System.Environment.GetEnvironmentVariable("SHENBING_PASS78_LIVE") == "1")
+        {
+            if (_mode == ScreenMode.Playing)
+            {
+                if (_demoTick >= 3 && _demoTick <= 28) f.MoveX = 1;
+                else if (_demoTick >= 32 && _demoTick <= 56) f.MoveX = -1;
+            }
+            return f;
+        }
         if (System.Environment.GetEnvironmentVariable("SHENBING_FOUR_DIFF_DEMO") == "1")
         {
             if (idx == 0 && _mode == ScreenMode.Playing)
@@ -3521,6 +3530,11 @@ public partial class MainGame
     private void RunRoyalPetsLiveCaptureTick()
     {
         string frameDir = "/working_dir/c_5237a371ff0dc7b4/artifacts/file_generation/ttl=63d/intermediate/royal_live_frames";
+        if (System.Environment.GetEnvironmentVariable("SHENBING_PASS78_LIVE") == "1")
+        {
+            RunPass78LiveShowcaseTick("/working_dir/c_5237a371ff0dc7b4/artifacts/file_generation/ttl=63d/output");
+            return;
+        }
         if (System.Environment.GetEnvironmentVariable("SHENBING_FOUR_DIFF_DEMO") == "1")
         {
             RunFourDifficultiesShowcaseTick(frameDir);
@@ -4023,5 +4037,257 @@ public partial class MainGame
             $"energy={w2.SpiritEnergy}, gwLv={reloadedGw?.InfuseLevel}, affixes={reloadedGw?.Affixes.Count}");
 
         GD.Print($"[FULL_CIRCUIT_SUMMARY] PASS={pass} FAIL={fail}");
+    }
+
+
+    private void RunPass78LiveShowcaseTick(string outDir)
+    {
+        System.IO.Directory.CreateDirectory(outDir);
+
+        // Scene 1 (Ticks 1..27): 2P Co-op running RIGHT with Stone Golem Form-3 + Water Fairy Form-3 striding forward + picking up loot (ZERO right-side loot feed!)
+        if (_demoTick == 1)
+        {
+            _selectedClass = PlayerClass.Swordsman;
+            _selectedP2Class = PlayerClass.Archer;
+            _coopMode = true;
+            StartNewGame();
+            _world.LoadChapter(2);
+            _world.Enemies.Clear();
+            _world.Loots.Clear();
+            _world.Projectiles.Clear();
+            _onboardingHintDismissed = true;
+            _petAcquireBannerTicks = 0;
+            _toastTicks = 0;
+
+            _world.Enemies.Add(new EnemyEntity
+            {
+                Id = 9980, Name = "远方哨兵",
+                Pos = new Vec2(2450f, SimulationWorld.GroundY - 36f), Width = 34f, Height = 36f,
+                Hp = 99999f, MaxHp = 99999f, AttackCooldownTicks = 99999
+            });
+
+            var p1 = _world.Players[0];
+            var p2 = _world.Players[1];
+            p1.Level = 22; p2.Level = 22;
+            _world.RecalcAllPlayerVitals();
+            p1.Hp = p1.MaxHp; p1.Mp = p1.MaxMp;
+            p2.Hp = p2.MaxHp; p2.Mp = p2.MaxMp;
+            p1.Pos = new Vec2(280f, SimulationWorld.GroundY - p1.Height); p1.Facing = 1;
+            p2.Pos = new Vec2(500f, SimulationWorld.GroundY - p2.Height); p2.Facing = 1;
+
+            var stBag = PetCatalog.CreateInstance(PetCatalog.All.First(s => s.LineId == "stone_golem"));
+            stBag.Level = 22; stBag.Stage = 3; stBag.StarLevel = 2; PetCatalog.SyncEvolutionIdentity(stBag);
+            _world.SharedOwnedSpirits.Add(stBag);
+            var st = _world.DeploySharedSpirit(0, stBag.Id).Spirit!;
+            st.ReviveFlashTicks = 0;
+            st.Pos = new Vec2(220f, SimulationWorld.GroundY - 18f);
+            st.Facing = 1;
+            p1.SpiritMode = SpiritMode.Attack;
+
+            var wtBag = PetCatalog.CreateInstance(PetCatalog.All.First(s => s.LineId == "water_fairy"));
+            wtBag.Level = 22; wtBag.Stage = 3; wtBag.StarLevel = 2; PetCatalog.SyncEvolutionIdentity(wtBag);
+            _world.SharedOwnedSpirits.Add(wtBag);
+            var wt = _world.DeploySharedSpirit(1, wtBag.Id).Spirit!;
+            wt.ReviveFlashTicks = 0;
+            wt.Pos = new Vec2(440f, SimulationWorld.GroundY - 18f);
+            wt.Facing = 1;
+            p2.SpiritMode = SpiritMode.Attack;
+
+            _world.Loots.Add(new LootDrop { Id = 9201, Pos = new Vec2(335f, SimulationWorld.GroundY - 14f), Kind = LootKind.Gold, GoldAmount = 180 });
+            _world.Loots.Add(new LootDrop { Id = 9202, Pos = new Vec2(555f, SimulationWorld.GroundY - 14f), Kind = LootKind.HighCrystal });
+            _camX = _prevCamX = 0f;
+            _previewWorldZoom = 1f;
+        }
+        else if (_demoTick == 26)
+        {
+            _floats.Clear();
+            var p1 = _world.Players[0];
+            var p2 = _world.Players[1];
+            GD.Print($"[PASS78_SHOT1] P1.Facing={p1.Facing} Pet1.Facing={p1.ActiveSpirit?.Facing} Pet1.Vx={p1.ActiveSpirit?.Vel.X:F2} | P2.Facing={p2.Facing} Pet2.Facing={p2.ActiveSpirit?.Facing} Pet2.Vx={p2.ActiveSpirit?.Vel.X:F2}");
+            GetViewport().GetTexture().GetImage().SavePng(outDir + "/shot_01_pets_forward_walk_clean_hud.png");
+        }
+
+        // Scene 2 (Ticks 31..55): Heroes turn & run LEFT — Purple Moon Form-3 + Hatchling Pebble Form-1 face LEFT (-1) and stride forward behind them!
+        else if (_demoTick == 31)
+        {
+            _world.LoadChapter(1);
+            _world.Enemies.Clear();
+            _world.Loots.Clear();
+            _world.Enemies.Add(new EnemyEntity
+            {
+                Id = 9981, Name = "远方哨兵",
+                Pos = new Vec2(2450f, SimulationWorld.GroundY - 36f), Width = 34f, Height = 36f,
+                Hp = 99999f, MaxHp = 99999f, AttackCooldownTicks = 99999
+            });
+            _floats.Clear();
+            var p1 = _world.Players[0];
+            var p2 = _world.Players[1];
+            p1.Hp = p1.MaxHp; p2.Hp = p2.MaxHp;
+            p1.SpiritMode = SpiritMode.Follow;
+            p2.SpiritMode = SpiritMode.Follow;
+            p1.Pos = new Vec2(560f, SimulationWorld.GroundY - p1.Height); p1.Facing = -1;
+            p2.Pos = new Vec2(380f, SimulationWorld.GroundY - p2.Height); p2.Facing = -1;
+
+            var mnBag = PetCatalog.CreateInstance(PetCatalog.All.First(s => s.LineId == "purple_moon"));
+            mnBag.Level = 22; mnBag.Stage = 3; mnBag.StarLevel = 2; PetCatalog.SyncEvolutionIdentity(mnBag);
+            _world.SharedOwnedSpirits.Add(mnBag);
+            var mn = _world.DeploySharedSpirit(0, mnBag.Id).Spirit!;
+            mn.ReviveFlashTicks = 0;
+            mn.Pos = new Vec2(620f, SimulationWorld.GroundY - 18f);
+            mn.Facing = -1;
+
+            var pebBag = PetCatalog.CreateInstance(PetCatalog.All.First(s => s.LineId == "stone_golem"));
+            pebBag.Level = 2; pebBag.Stage = 1; pebBag.StarLevel = 0; PetCatalog.SyncEvolutionIdentity(pebBag);
+            _world.SharedOwnedSpirits.Add(pebBag);
+            var peb = _world.DeploySharedSpirit(1, pebBag.Id).Spirit!;
+            peb.ReviveFlashTicks = 0;
+            peb.Pos = new Vec2(458f, SimulationWorld.GroundY - 18f);
+            peb.Facing = -1;
+            _toastTicks = 0;
+            _camX = _prevCamX = 0f;
+        }
+        else if (_demoTick == 54)
+        {
+            _floats.Clear();
+            var p1 = _world.Players[0];
+            var p2 = _world.Players[1];
+            GD.Print($"[PASS78_SHOT2] P1.Facing={p1.Facing} Moon.Facing={p1.ActiveSpirit?.Facing} Moon.Vx={p1.ActiveSpirit?.Vel.X:F2} | P2.Facing={p2.Facing} Pebble.Facing={p2.ActiveSpirit?.Facing} Pebble.Form={p2.ActiveSpirit?.EvolutionForm}");
+            GetViewport().GetTexture().GetImage().SavePng(outDir + "/shot_02_pets_left_stride_moon_and_pebble.png");
+        }
+
+        // Scene 3 (Ticks 58..63): World Map with realistic campaign progress (Ch.1..8, 12 cleared, Ch.9..11 open) + Hero walking along the painted valley road 8 -> 9 -> 10!
+        else if (_demoTick == 58)
+        {
+            _world.UnlockAllStagesAndDifficulties();
+            foreach (int doneCh in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 12 })
+            {
+                _world.ClearedChapters.Add(doneCh);
+            }
+            _world.ClearedChapters.Remove(9);
+            _world.ClearedChapters.Remove(10);
+            _world.ClearedChapters.Remove(11);
+            _world.CurrentChapter = 8;
+            _mode = ScreenMode.WorldMapModal;
+            _world.IsPaused = true;
+            _toastTicks = 0;
+            _mousePos = new Vector2(56f, 660f);
+            TryStartWorldMapRoadWalk(8, 10);
+            _mapWalkElapsed = _mapWalkDuration * 0.44f; // Right in the open southern valley road between 藤梯沼泽(8) and 岩石丘陵(9)!
+            _mapUiSec = 2.5f;
+            QueueRedraw();
+        }
+        else if (_demoTick >= 59 && _demoTick <= 61)
+        {
+            _mapWalkElapsed = _mapWalkDuration * 0.44f;
+            QueueRedraw();
+        }
+        else if (_demoTick == 62)
+        {
+            GetViewport().GetTexture().GetImage().SavePng(outDir + "/shot_03_worldmap_road_network_and_walking.png");
+        }
+
+        // Scene 4 (Ticks 65..76): MonkeyKing (Ch.7) on elevated stone platform actively executing 10-frame Golden-Cudgel Hurricane (case 64)!
+        else if (_demoTick == 65)
+        {
+            _mapWalkActive = false;
+            _coopMode = false;
+            _selectedClass = PlayerClass.Swordsman;
+            StartNewGame();
+            _world.LoadChapter(7);
+            _world.Enemies.Clear();
+            _world.Loots.Clear();
+            _world.OneWayPlatforms.Clear();
+            _world.OneWayPlatforms.Add(new Rect2D(340f, 420f, 380f, 16f));
+            _onboardingHintDismissed = true;
+            _toastTicks = 0;
+
+            var p1 = _world.Players[0];
+            p1.Level = 22; _world.RecalcAllPlayerVitals();
+            p1.Hp = p1.MaxHp; p1.Mp = p1.MaxMp;
+            p1.Pos = new Vec2(375f, 420f - p1.Height); p1.Facing = 1;
+
+            var mk = _world.SpawnEnemy("猴精壮壮", 585f, 4400f, isBoss: true, BossKind.MonkeyKing, MobVisualKind.Monkey);
+            mk.BossPhase = 2;
+            mk.BossEnragedOnce = true;
+            mk.BossEnrageTicks = 240;
+            mk.Pos = new Vec2(585f, 420f - mk.Height);
+            mk.Facing = -1;
+            mk.BossCastWindupTicks = 2;
+            mk.BossPendingSkillCode = 64; // Directly fire Golden-Cudgel Hurricane on the elevated platform!
+            _mode = ScreenMode.Playing;
+            _world.IsPaused = false;
+            _bossPhase2BannerTicks = 0;
+            _camX = _prevCamX = 0f;
+        }
+        else if (_demoTick == 73)
+        {
+            _bossPhase2BannerTicks = 0;
+            GetViewport().GetTexture().GetImage().SavePng(outDir + "/shot_04_boss_monkey_platform_hurricane.png");
+        }
+
+        // Scene 5 (Ticks 75..94): BaDaLu (Ch.4) Tribal Golden Sky-Totem Pillars (MeteorStyle == 3) + Sun-Totem Volley!
+        else if (_demoTick == 75)
+        {
+            ResetPresentationFx();
+            _world.LoadChapter(4);
+            _world.Enemies.Clear();
+            _world.Loots.Clear();
+            var p1 = _world.Players[0];
+            p1.Level = 22; _world.RecalcAllPlayerVitals();
+            p1.Hp = p1.MaxHp; p1.Mp = p1.MaxMp;
+            p1.Pos = new Vec2(350f, SimulationWorld.GroundY - p1.Height); p1.Facing = 1;
+
+            var bd = _world.SpawnEnemy("吧嗒路", 640f, 3400f, isBoss: true, BossKind.BaDaLu, MobVisualKind.Treant);
+            bd.BossPhase = 2;
+            bd.Pos = new Vec2(640f, SimulationWorld.GroundY - bd.Height);
+            bd.Facing = -1;
+            bd.BossSkillCount = 3;
+            bd.BossHealChannelCdTicks = 999;
+            bd.BossCastWindupTicks = 2;
+            bd.BossPendingSkillCode = 32;
+            _bossPhase2BannerTicks = 0;
+            _toastTicks = 0;
+            _camX = _prevCamX = 0f;
+        }
+        else if (_demoTick == 88)
+        {
+            var bd = _world.Enemies.FirstOrDefault(x => x.IsBoss);
+            if (bd != null) { bd.BossCastWindupTicks = 2; bd.BossPendingSkillCode = 31; }
+        }
+        else if (_demoTick == 95)
+        {
+            _bossPhase2BannerTicks = 0;
+            GetViewport().GetTexture().GetImage().SavePng(outDir + "/shot_05_boss_badalu_sky_totem_pillars.png");
+        }
+
+        // Scene 6 (Ticks 97..114): ElementalLord (Ch.11) Tri-Elemental Convergence Cataclysm (case 93)!
+        else if (_demoTick == 97)
+        {
+            ResetPresentationFx();
+            _world.LoadChapter(11);
+            _world.Enemies.Clear();
+            _world.Loots.Clear();
+            var p1 = _world.Players[0];
+            p1.Level = 25; _world.RecalcAllPlayerVitals();
+            p1.Hp = p1.MaxHp; p1.Mp = p1.MaxMp;
+            p1.Pos = new Vec2(330f, SimulationWorld.GroundY - p1.Height); p1.Facing = 1;
+
+            var el = _world.SpawnEnemy("元素领主", 730f, 5200f, isBoss: true, BossKind.ElementalLord, MobVisualKind.Elemental);
+            el.BossPhase = 2;
+            el.Pos = new Vec2(730f, SimulationWorld.GroundY - el.Height);
+            el.Facing = -1;
+            el.BossCastWindupTicks = 2;
+            el.BossPendingSkillCode = 93;
+            _bossPhase2BannerTicks = 0;
+            _toastTicks = 0;
+            _camX = _prevCamX = 0f;
+        }
+        else if (_demoTick == 113)
+        {
+            _bossPhase2BannerTicks = 0;
+            GetViewport().GetTexture().GetImage().SavePng(outDir + "/shot_06_boss_elemental_tri_cataclysm.png");
+            GD.Print("[PASS78_LIVE_ALL_6_SCREENSHOTS_CAPTURED]");
+            GetTree().Quit(0);
+        }
     }
 }

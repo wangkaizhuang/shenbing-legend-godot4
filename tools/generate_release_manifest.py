@@ -7,7 +7,7 @@ Used both locally and inside GitHub Actions (.github/workflows/build-windows.yml
    - ShenbingLegend_Windows_x64.zip (Full self-contained Windows x64 client)
    - ShenbingLegend_Patch_v<ver>.zip (Lightweight incremental patch: .pck + ShenbingLegend.dll + update_config.json)
    - Optional ShenbingLegend_CodeHotfix_v<ver>.zip (0.4 MB pure C# logic & SaveMigrator hotfix when --code-hotfix-only is set)
-3. Compute cryptographic SHA-256 digests and write version_manifest.json for in-game ClientUpdateService.
+3. Verify ZIP CRCs in a separate read-only handle (Windows Python 3.11+ safe!) and write version_manifest.json.
 """
 
 import argparse
@@ -54,6 +54,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest().lower()
 
 
+def verify_zip_readonly(zip_path: Path) -> None:
+    """Verify CRC-32 of every entry AFTER the write handle has completely flushed & closed."""
+    with zipfile.ZipFile(zip_path, "r") as zf_verify:
+        bad = zf_verify.testzip()
+        if bad is not None:
+            raise RuntimeError(f"CRC check failed in {zip_path}: {bad}")
+
+
 def build_full_zip(build_dir: Path, out_zip: Path, wrap_folder: str = "ShenbingLegend_Windows_x64") -> None:
     if out_zip.exists():
         out_zip.unlink()
@@ -63,9 +71,7 @@ def build_full_zip(build_dir: Path, out_zip: Path, wrap_folder: str = "ShenbingL
                 rel = file_path.relative_to(build_dir).as_posix()
                 arcname = f"{wrap_folder}/{rel}" if wrap_folder else rel
                 zf.write(file_path, arcname)
-        bad = zf.testzip()
-        if bad is not None:
-            raise RuntimeError(f"CRC check failed in {out_zip}: {bad}")
+    verify_zip_readonly(out_zip)
 
 
 def build_patch_zip(build_dir: Path, out_zip: Path, include_pck: bool = True) -> None:
@@ -96,9 +102,7 @@ def build_patch_zip(build_dir: Path, out_zip: Path, include_pck: bool = True) ->
         for file_path in matched_files:
             rel = file_path.relative_to(build_dir).as_posix()
             zf.write(file_path, rel)
-        bad = zf.testzip()
-        if bad is not None:
-            raise RuntimeError(f"CRC check failed in {out_zip}: {bad}")
+    verify_zip_readonly(out_zip)
 
 
 def main() -> None:

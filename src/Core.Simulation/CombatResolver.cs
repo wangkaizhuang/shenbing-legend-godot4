@@ -33,7 +33,9 @@ public sealed class CombatResolver
         float dmg = basePower * skillMult * _rng.Range(0.94f, 1.06f) * elementMult;
 
         // Step 4: Defense mitigation
-        float effDef = Math.Max(0f, (defender.Def - attacker.FlatPen) * (1f - attacker.PctPen));
+        float safeFlatPen = float.IsFinite(attacker.FlatPen) ? MathF.Max(0f, attacker.FlatPen) : 0f;
+        float safePctPen = float.IsFinite(attacker.PctPen) ? Math.Clamp(attacker.PctPen, 0f, 0.90f) : 0f;
+        float effDef = Math.Max(0f, (defender.Def - safeFlatPen) * (1f - safePctPen));
         dmg *= 100f / (100f + effDef);
 
         // Step 5: Critical strike

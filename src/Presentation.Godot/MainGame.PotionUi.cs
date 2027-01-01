@@ -79,15 +79,17 @@ public partial class MainGame
     private const float HudDualDockScale = 0.50f; // 514x216 -> 257x108 compact dock (36x36 slots!)
     private const float HudDualDockY = 608f;
 
-    private static Rect2 GetHudDualDockRect(int playerIndex)
+    private Rect2 GetHudDualDockRect(int playerIndex)
     {
         float w = 514f * HudDualDockScale; // 257px
         float h = 216f * HudDualDockScale; // 108px
-        float x = playerIndex == 0 ? 12f : (1280f - 12f - w);
+        float x = playerIndex == 0
+            ? 12f
+            : (_mode == ScreenMode.BagModal ? (1280f - 12f - w) : 282f);
         return new Rect2(x, HudDualDockY, w, h);
     }
 
-    private static Rect2 GetHudDualSkillSlotRect(int playerIndex, int skillIndex)
+    private Rect2 GetHudDualSkillSlotRect(int playerIndex, int skillIndex)
     {
         float s = HudDualDockScale;
         Rect2 dock = GetHudDualDockRect(playerIndex);
@@ -95,13 +97,13 @@ public partial class MainGame
         return new Rect2(dock.Position.X + (98f + skillIndex * 82f) * s, dock.Position.Y + 26f * s, sz, sz);
     }
 
-    private static Rect2 GetHudDualSkillUpgradeRect(int playerIndex, int skillIndex)
+    private Rect2 GetHudDualSkillUpgradeRect(int playerIndex, int skillIndex)
     {
         Rect2 sr = GetHudDualSkillSlotRect(playerIndex, skillIndex);
         return new Rect2(sr.End.X - 14f, sr.Position.Y - 13f, 15f, 15f);
     }
 
-    private static Rect2 GetHudDualItemSlotRect(int playerIndex, int itemIndex)
+    private Rect2 GetHudDualItemSlotRect(int playerIndex, int itemIndex)
     {
         float s = HudDualDockScale;
         Rect2 dock = GetHudDualDockRect(playerIndex);
@@ -109,7 +111,7 @@ public partial class MainGame
         return new Rect2(dock.Position.X + (98f + itemIndex * 82f) * s, dock.Position.Y + 114f * s, sz, sz);
     }
 
-    private static Rect2 GetHudDualItemRowBandRect(int playerIndex)
+    private Rect2 GetHudDualItemRowBandRect(int playerIndex)
     {
         Rect2 first = GetHudDualItemSlotRect(playerIndex, 0);
         Rect2 last = GetHudDualItemSlotRect(playerIndex, PlayerEntity.MaxItemBeltSlots - 1);
@@ -232,7 +234,7 @@ public partial class MainGame
         return -1;
     }
 
-    private static int GetNearestHudItemSlotIndex(int playerIndex, Vector2 screenPos)
+    private int GetNearestHudItemSlotIndex(int playerIndex, Vector2 screenPos)
     {
         int best = 0;
         float bestDist = float.MaxValue;
@@ -371,7 +373,9 @@ public partial class MainGame
         // 1. TOP ROW: 4 Skill Slots (36x36) with bottom-right live Keycap Badges
         Texture2D?[] skIcons = p.Class == PlayerClass.Mage
             ? new[] { _iconMgSpike, _iconMgFire, _iconMgBlink, _iconMgStar }
-            : new[] { _iconSwHeavy, _iconSwWhirl, _iconSwThrust, _iconSwEarth };
+            : (p.Class == PlayerClass.Archer
+                ? new[] { _iconArPierce, _iconArFalcon, _iconArBlink, _iconArRain }
+                : new[] { _iconSwHeavy, _iconSwWhirl, _iconSwThrust, _iconSwEarth });
         string[] skBindIds = isP2
             ? new[] { "p2_sk1", "p2_sk2", "p2_sk3", "p2_sk4" }
             : new[] { "p1_sk1", "p1_sk2", "p1_sk3", "p1_sk4" };
@@ -380,16 +384,23 @@ public partial class MainGame
         {
             Rect2 r = GetHudDualSkillSlotRect(playerIndex, i);
             float sx = r.Position.X, iy = r.Position.Y, sz = r.Size.X;
-            bool ready = p.SkillCooldowns[i] <= 0;
-            float mpCost = SimulationWorld.GetSkillMpCost(p.Class, i);
-            bool oom = ready && p.Mp < mpCost;
+            bool unlocked = SimulationWorld.IsSkillUnlocked(p, i);
+            bool ready = unlocked && p.SkillCooldowns[i] <= 0;
+            float mpCost = SimulationWorld.GetSkillMpCost(p.Class, i, p.SkillLevels[i]);
+            bool oom = unlocked && ready && p.Mp < mpCost;
             if (skIcons[i] != null)
             {
-                Color iconMod = !ready ? new Color(0.40f, 0.40f, 0.46f)
-                    : (oom ? new Color(0.45f, 0.56f, 0.82f) : Colors.White);
+                Color iconMod = !unlocked ? new Color(0.26f, 0.26f, 0.32f, 0.85f)
+                    : (!ready ? new Color(0.40f, 0.40f, 0.46f)
+                    : (oom ? new Color(0.45f, 0.56f, 0.82f) : Colors.White));
                 DrawTextureRect(skIcons[i], r, false, iconMod);
             }
-            if (!ready)
+            if (!unlocked)
+            {
+                DrawChamferedPlaque(new Rect2(sx + 1.5f, iy + 1.5f, sz - 3f, sz - 3f), 2.5f, new Color(0.04f, 0.05f, 0.08f, 0.62f));
+                DrawStringShadow(new Vector2(sx, iy + sz * 0.56f), $"Lv.{SimulationWorld.GetSkillUnlockLevel(i)}", 9, new Color("#fbbf24"), HorizontalAlignment.Center, sz);
+            }
+            else if (!ready)
             {
                 float maxCd = MathF.Max(1f, SimulationWorld.GetBaseSkillCooldown(p.Class, i) * (1f - _world.GetPlayerStats(p).Cdr));
                 float cdFrac = Math.Clamp(p.SkillCooldowns[i] / maxCd, 0f, 1f);
@@ -401,17 +412,20 @@ public partial class MainGame
                 DrawRect(new Rect2(sx + 1.5f, iy + 1.5f, sz - 3f, sz - 3f), new Color(0.08f, 0.16f, 0.38f, 0.36f));
             }
 
-            string mpStr = $"{(int)mpCost}";
-            Rect2 mpPill = new(sx + 1f, iy + 1f, mpStr.Length >= 2 ? 14.5f : 11f, 10.5f);
-            DrawChamferedPlaque(mpPill, 2f, new Color(0.05f, 0.08f, 0.14f, 0.80f));
-            DrawStringShadow(new Vector2(mpPill.Position.X, mpPill.Position.Y + 8.5f), mpStr, 7,
-                oom ? new Color("#f87171") : new Color("#7dd3fc"), HorizontalAlignment.Center, mpPill.Size.X);
+            if (unlocked)
+            {
+                string mpStr = $"{(int)mpCost}";
+                Rect2 mpPill = new(sx + 1f, iy + 1f, mpStr.Length >= 2 ? 14.5f : 11f, 10.5f);
+                DrawChamferedPlaque(mpPill, 2f, new Color(0.05f, 0.08f, 0.14f, 0.80f));
+                DrawStringShadow(new Vector2(mpPill.Position.X, mpPill.Position.Y + 8.5f), mpStr, 7,
+                    oom ? new Color("#f87171") : new Color("#7dd3fc"), HorizontalAlignment.Center, mpPill.Size.X);
+            }
 
             Key boundKey = _input.GetKey(skBindIds[i]);
             bool keyDown = _mode == ScreenMode.Playing && !_settingsMenuOpen && boundKey != Key.None && Input.IsPhysicalKeyPressed(boundKey);
             DrawCompactSlotKeycapBadge(r, _input.GetKeyLabel(skBindIds[i]), keyDown);
 
-            if (p.SkillPoints > 0 && p.SkillLevels[i] < 5 && !anyPotionDrag)
+            if (unlocked && p.SkillPoints > 0 && p.SkillLevels[i] < 5 && !anyPotionDrag)
             {
                 Rect2 plusR = GetHudDualSkillUpgradeRect(playerIndex, i);
                 DrawChamferedPlaque(plusR, 3f, new Color("#15803d"));
@@ -720,17 +734,20 @@ public partial class MainGame
             ? (baseVampPct > 0 ? $"{baseVampPct}%+{effOmnivampPct}%" : $"{vampPrefix}{effOmnivampPct}%")
             : $"{baseVampPct}%";
 
+        bool isArStatView = p.Class == PlayerClass.Archer;
+        int bowRngPctView = (int)MathF.Round((st.BowRangeMult - 1f) * 100f);
+        string bowRngStrView = bowRngPctView >= 0 ? $"+{bowRngPctView}%" : $"{bowRngPctView}%";
         Span<(string Lbl, string Val, Color Col, bool Buffed)> cells =
         [
             ("物攻", $"{(int)MathF.Round(st.Atk)}",                 p.BuffPowerTicks > 0 ? new Color("#fde047") : new Color("#fef08a"), p.BuffPowerTicks > 0),
-            ("魔攻", $"{(int)MathF.Round(st.Mag)}",                 p.BuffPowerTicks > 0 ? new Color("#fde047") : new Color("#c4b5fd"), p.BuffPowerTicks > 0),
+            (isArStatView ? "射程" : "魔攻", isArStatView ? bowRngStrView : $"{(int)MathF.Round(st.Mag)}", isArStatView ? new Color("#6ee7b7") : (p.BuffPowerTicks > 0 ? new Color("#fde047") : new Color("#c4b5fd")), !isArStatView && p.BuffPowerTicks > 0),
             ("防御", $"{(int)MathF.Round(st.Def)}",                 new Color("#86efac"), false),
-            ("攻速", $"{st.AttackSpeed:0.00}",                      new Color("#fde68a"), false),
+            (isArStatView ? "射速" : "攻速", $"{st.AttackSpeed:0.00}", new Color("#fde68a"), false),
             ("暴击", $"{(int)MathF.Round(st.CritRate * 100f)}%",    new Color("#fca5a5"), false),
             ("暴伤", $"{(int)MathF.Round(st.CritDmg * 100f)}%",     new Color("#fdba74"), false),
             ("穿透", penStr,                                        new Color("#f9a8d4"), false),
             ("吸血", vampStr,                                       hasAnyVampBuff ? new Color("#fb7185") : new Color("#fda4af"),       hasAnyVampBuff),
-            ("格挡", $"{(int)MathF.Round(st.BlockChance * 100f)}%", new Color("#a7f3d0"), false),
+            (isArStatView ? "箭穿" : "格挡", isArStatView ? $"{st.ArrowPierceCount}" : $"{(int)MathF.Round(st.BlockChance * 100f)}%", new Color("#a7f3d0"), false),
             ("闪避", $"{(int)MathF.Round(st.Eva * 100f)}%",         new Color("#93c5fd"), false),
             ("移速", spdStr,                                        p.BuffSpeedTicks > 0 ? new Color("#6ee7b7") : new Color("#7dd3fc"), p.BuffSpeedTicks > 0),
             ("冷却", $"{(int)MathF.Round(st.Cdr * 100f)}%",         new Color("#d8b4fe"), false)
@@ -811,6 +828,18 @@ public partial class MainGame
         for (int pi = 0; pi < pCount; pi++)
         {
             var pl = _world.Players[pi];
+            string[] skBindIds = pi == 1
+                ? new[] { "p2_sk1", "p2_sk2", "p2_sk3", "p2_sk4" }
+                : new[] { "p1_sk1", "p1_sk2", "p1_sk3", "p1_sk4" };
+            for (int ski = 0; ski < 4; ski++)
+            {
+                Rect2 sr = GetHudDualSkillSlotRect(pi, ski);
+                if (sr.HasPoint(_mousePos) && string.IsNullOrEmpty(_dragPotionId))
+                {
+                    DrawCompactSkillSlotTooltip(pl, ski, sr, _input.GetKeyLabel(skBindIds[ski]));
+                    return true;
+                }
+            }
             string[] bindIds = pi == 1
                 ? new[] { "p2_item1", "p2_item2", "p2_item3", "p2_item4" }
                 : new[] { "p1_item1", "p1_item2", "p1_item3", "p1_item4" };
@@ -829,6 +858,51 @@ public partial class MainGame
             }
         }
         return false;
+    }
+
+    private void DrawCompactSkillSlotTooltip(PlayerEntity pl, int skillIdx, Rect2 anchorScreenRect, string hotkey)
+    {
+        const float boxW = 246f;
+        const float boxH = 84f;
+        const float padX = 10f;
+        float inW = boxW - padX * 2f;
+        Rect2 box = PlaceCompactTooltipNearRect(anchorScreenRect, boxW, boxH, 704f);
+        float inX = box.Position.X + padX, ty = box.Position.Y;
+        bool unlocked = SimulationWorld.IsSkillUnlocked(pl, skillIdx);
+        Color hdrCol = unlocked ? new Color("#fde047") : new Color("#94a3b8");
+        DrawCompactPopupTooltipFrame(box, hdrCol, headerH: 34f);
+        string skName = _world.GetActiveSkillDisplayName(pl, skillIdx);
+        int lv = Math.Clamp(pl.SkillLevels[skillIdx], 1, 5);
+        DrawStringShadow(new Vector2(inX, ty + 19f), unlocked ? $"{skName}  Lv.{lv}/5" : $"{skName}（Lv.{SimulationWorld.GetSkillUnlockLevel(skillIdx)} 解锁）", 11, hdrCol, HorizontalAlignment.Left, inW - 40f);
+        DrawStringShadow(new Vector2(inX, ty + 19f), $"[{hotkey}]", 10, new Color("#fef3c7"), HorizontalAlignment.Right, inW);
+        float mpCost = SimulationWorld.GetSkillMpCost(pl.Class, skillIdx, lv);
+        float cdSec = (SimulationWorld.GetBaseSkillCooldown(pl.Class, skillIdx) * (1f - _world.GetPlayerStats(pl).Cdr)) / 60f;
+        DrawStringShadow(new Vector2(inX, ty + 31f), $"消耗 {(int)mpCost} MP  ·  冷却 {cdSec:0.1}s", 9, new Color("#7dd3fc"), HorizontalAlignment.Left, inW);
+        bool arMissingArrow = skName.Contains("(缺箭)");
+        string desc = pl.Class == PlayerClass.Archer ? (arMissingArrow
+            ? "⚠ 未装备右手箭矢：当前仅凝聚低伤无穿透空气箭，请尽快装备箭矢！"
+            : (skillIdx switch
+            {
+                0 => (skName is "执箭穿云刺" or "游侠穿云闪") ? "无弓近战突进双段穿刺（装备长弓后化为远距贯日重箭）" : "巨型螺旋破风重箭 · 随等级+4~6穿透与强击退",
+                1 => "猎鹰灵矢穿透前排深入敌群核心 · 掀起狂风柱持续聚拢减速",
+                2 => "风羽瞬闪脱困并保持面朝追兵 · 回射3支减速封路羽箭",
+                _ => "半空无敌悬停朝天满弦 · 倾泻流星箭雨(100%穿透浮台)"
+            })) : (pl.Class == PlayerClass.Mage ? (skillIdx switch
+        {
+            0 => "前方连续破土岩刺击飞敌人",
+            1 => "召唤多道烈焰火柱持续灼烧弹开敌群",
+            2 => "定向奥术闪现并展开吸收伤害法力护盾",
+            _ => "环绕周身追踪星轮自动索敌轰击"
+        }) : (skillIdx switch
+        {
+            0 => "远距破空重斩波并震晕前方敌人",
+            1 => "持续霸体旋风连斩横扫周围敌群",
+            2 => "无敌破阵长距突刺贯穿路径敌人",
+            _ => "跃起猛砸大地掀起335px震地冲击波"
+        }));
+        if (pl.IsPetFused && pl.Class == PlayerClass.Archer && !arMissingArrow)
+            desc += pl.FusionPetLineId == "frost_dragon" ? "（冰龙：冰缓+碎冰20%易伤）" : "（炎虎：虎焰灼烧-30%抗性）";
+        DrawMultilineString(_font, new Vector2(inX, ty + 47f), desc, HorizontalAlignment.Left, inW, 9, 2, new Color("#e7d5b4"));
     }
 
     private void DrawCompactPotionTooltip(string potionId, Rect2 anchorScreenRect, int beltCount = -1, string? beltHotkey = null, bool isBagBeltSlot = false, PlayerEntity? beltOwner = null, bool fromShop = false, int shopLockedLevelReq = 0)
@@ -1143,6 +1217,9 @@ public partial class MainGame
             var spec = PotionCatalog.Get(_potQtyPotionId);
             string title = _potQtyIsSellMode ? "选择出售药水数量" : $"选择放入 {_potQtyTargetPlayer + 1}P 物品栏数量";
             DrawStringShadow(new Vector2(dlg.Position.X + 64f, dlg.Position.Y + 37f), title, 15, new Color("#fef08a"), HorizontalAlignment.Center, dlg.Size.X - 128f);
+            Rect2 qtyRubyClose = GetModalRubyCloseRect(dlg);
+            if (qtyRubyClose.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+                DrawTextureRect(_texSoftRadialGlow, qtyRubyClose.Grow(4f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
             Texture2D? pTex = GetPotionTexture(_potQtyPotionId);
             if (pTex != null)
@@ -1222,6 +1299,9 @@ public partial class MainGame
             bool isLastAuto = _potQtyTargetSlot < 0;
             string hdr = isLastAuto ? $"{pTag} 物品栏已满 · 替换末尾位置提示" : $"{pTag} 物品栏 · 替换确认";
             DrawStringShadow(new Vector2(dlg.Position.X + 76f, dlg.Position.Y + 37f), hdr, 14, new Color("#fef08a"), HorizontalAlignment.Center, dlg.Size.X - 152f);
+            Rect2 repRubyClose = GetModalRubyCloseRect(dlg);
+            if (repRubyClose.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+                DrawTextureRect(_texSoftRadialGlow, repRubyClose.Grow(4f), false, new Color(1f, 0.92f, 0.48f, 0.44f));
 
             string line1 = isLastAuto
                 ? $"当前 {pTag} 随身物品栏（4/4）已满！"
@@ -1242,7 +1322,7 @@ public partial class MainGame
         }
     }
 
-    private static int GetHoveredHudItemSlotIndex(int playerIndex, Vector2 screenPos)
+    private int GetHoveredHudItemSlotIndex(int playerIndex, Vector2 screenPos)
     {
         for (int si = 0; si < PlayerEntity.MaxItemBeltSlots; si++)
             if (GetHudDualItemSlotRect(playerIndex, si).HasPoint(screenPos))
@@ -1372,9 +1452,9 @@ public partial class MainGame
         {
             if (@event is InputEventMouseButton mbR && mbR.Pressed && mbR.ButtonIndex == MouseButton.Left)
             {
-                _mousePos = mbR.Position;
+                _mousePos = EventMouseToCanvas(mbR);
                 if (BtnPotRepOkRect.HasPoint(_mousePos)) { CommitPotionReplaceConfirm(); return true; }
-                Rect2 repCloseX = new(PotReplaceDialogRect.End.X - 58f, PotReplaceDialogRect.Position.Y + 12f, 44f, 44f);
+                Rect2 repCloseX = GetModalRubyCloseRect(PotReplaceDialogRect);
                 if (BtnPotRepCancelRect.HasPoint(_mousePos) || repCloseX.HasPoint(_mousePos) || !PotReplaceDialogRect.HasPoint(_mousePos))
                 {
                     _potReplaceConfirmOpen = false;
@@ -1390,7 +1470,7 @@ public partial class MainGame
         {
             if (@event is InputEventMouseButton mbQ && mbQ.Pressed)
             {
-                _mousePos = mbQ.Position;
+                _mousePos = EventMouseToCanvas(mbQ);
                 if (mbQ.ButtonIndex == MouseButton.WheelUp)
                 {
                     if (_potQtyValue >= _potQtyMax) _potQtyCapFlashTicks = 35;
@@ -1454,7 +1534,7 @@ public partial class MainGame
                         CommitPotionQuantityModal();
                         return true;
                     }
-                    Rect2 qtyCloseX = new(PotQtyDialogRect.End.X - 52f, PotQtyDialogRect.Position.Y + 12f, 42f, 42f);
+                    Rect2 qtyCloseX = GetModalRubyCloseRect(PotQtyDialogRect);
                     if (BtnPotQtyCancelRect.HasPoint(_mousePos) || qtyCloseX.HasPoint(_mousePos) || !PotQtyDialogRect.HasPoint(_mousePos))
                     {
                         _potQtyModalOpen = false;
@@ -1470,7 +1550,7 @@ public partial class MainGame
         // Promote pending press to visual drag only once cursor moves >= 6px in screen space
         if (@event is InputEventMouseMotion mmPot && _dragPotionPressId != null && _dragPotionId == null)
         {
-            if (mmPot.Position.DistanceTo(_dragPotionStartPos) >= 6f)
+            if (EventMouseToCanvas(mmPot).DistanceTo(_dragPotionStartPos) >= 6f)
             {
                 _dragPotionId = _dragPotionPressId;
                 _dragPotionFromBeltPlayer = _dragPotionPressBeltPlayer;
@@ -1485,7 +1565,7 @@ public partial class MainGame
         // 2. Right-Click Potion Context Menu active (Screen Space)
         if (_potionCtxId != null && @event is InputEventMouseButton mbCtx && mbCtx.Pressed && mbCtx.ButtonIndex == MouseButton.Left)
         {
-            _mousePos = mbCtx.Position;
+            _mousePos = EventMouseToCanvas(mbCtx);
             string cid = _potionCtxId;
             if (GetPotionCtxMenuRect().HasPoint(_mousePos))
             {
@@ -1526,7 +1606,7 @@ public partial class MainGame
         // 3. Direct interaction with the REAL Bottom-Left 1P / Bottom-Right 2P HUD Item Belt works across ALL Bag tabs!
         if (@event is InputEventMouseButton mbHud)
         {
-            _mousePos = mbHud.Position;
+            _mousePos = EventMouseToCanvas(mbHud);
             int pCount = Math.Min(2, _world.Players.Count);
 
             // Right-click while dragging a potion -> cleanly cancel the active drag without opening menus or mutating slots!
@@ -1654,7 +1734,7 @@ public partial class MainGame
         // 4. Bag-Local Bookmark Tab Clicks ([药水] [晶石] [宝石]) tested via ScreenToBag(_mousePos)
         if (@event is InputEventMouseButton mbTab && mbTab.Pressed && mbTab.ButtonIndex == MouseButton.Left)
         {
-            _mousePos = mbTab.Position;
+            _mousePos = EventMouseToCanvas(mbTab);
             Vector2 bagMp = ScreenToBag(_mousePos);
             if (BtnBagTabPotionRect.HasPoint(bagMp))
             {
@@ -1705,7 +1785,7 @@ public partial class MainGame
         // 5. Inside _bagTab == 2 (6x6 Potion Grid Table): Pagination, Right-Click Context Menu & Left-Press Drag Start
         if (@event is InputEventMouseButton mbP && mbP.Pressed)
         {
-            _mousePos = mbP.Position;
+            _mousePos = EventMouseToCanvas(mbP);
             Vector2 bagMp = ScreenToBag(_mousePos);
             RebuildOwnedPotionIdsList();
             int totalPages = Math.Max(1, (_tmpOwnedPotionIds.Count + SimulationWorld.BagPageSize - 1) / SimulationWorld.BagPageSize);
@@ -1737,16 +1817,28 @@ public partial class MainGame
                     {
                         string pid = _tmpOwnedPotionIds[gIdx];
                         _bagSelectedPotionId = pid;
+                        var pSpec = PotionCatalog.Get(pid);
+                        int pCnt = _world.GetSharedPotionCount(pid);
+                        if (mbP.DoubleClick)
+                        {
+                            CancelPotionDragOnly();
+                            int targetPi = Math.Clamp(_bagViewPlayer, 0, Math.Max(0, _world.Players.Count - 1));
+                            OpenPotionQuantityModal(pid, targetPlayer: targetPi, targetSlot: -1, sellMode: false);
+                            return true;
+                        }
                         _dragPotionPressId = pid;
                         _dragPotionPressBeltPlayer = -1;
                         _dragPotionPressBeltSlot = -1;
                         _dragPotionStartPos = _mousePos;
                         _dragItemUuid = null;
+                        _bagMessage = $"已选中【{pSpec?.Name ?? pid} ×{pCnt}】：拖拽至下方物品栏、双击快捷装入，或右键分配/出售";
                         PlaySfx("ui_click", 0f, -5f, 0);
                     }
                     else
                     {
                         CancelPotionDragOnly();
+                        _bagMessage = "空药水槽位：可在关卡击败怪物掉落或前往神兵商店[秘药]页补充";
+                        PlaySfx("ui_click", 0f, -6f, 0);
                     }
                     QueueRedraw();
                     return true;
@@ -1832,6 +1924,16 @@ public partial class MainGame
     /// Guarantees 100% form-hugging「身上淡淡红光」around hair, helmet, cape, armor & boots with zero circles or detached shapes.
     /// </summary>
     private const int RedAuraPadY = 18; // Top & bottom vertical blur margin prevents plume/sole halo clipping!
+
+    private void PrewarmBaseHeroRedBodyAuras()
+    {
+        GetHeroRedSilhouetteAuraSheet(_sheetSwordsman);
+        GetHeroRedSilhouetteAuraSheet(_sheetMage);
+        GetHeroRedSilhouetteAuraSheet(_sheetArcher);
+        GetHeroRedSilhouetteAuraSheet(_sheetSwordsmanLoco);
+        GetHeroRedSilhouetteAuraSheet(_sheetMageLoco);
+        GetHeroRedSilhouetteAuraSheet(_sheetArcherLoco);
+    }
 
     private Texture2D? GetHeroRedSilhouetteAuraSheet(Texture2D? heroSheet)
     {
@@ -1966,14 +2068,13 @@ public partial class MainGame
         }
     }
 
-    private void DrawHeroPotionRedEyesLocal(PlayerEntity p, int frameIdx, float drawW, float drawH, float sec)
+    private void DrawHeroPotionRedEyesLocal(PlayerEntity p, int frameIdx, float drawW, float drawH, float sec, int renderFrameIdx = -1, int sheetTotalFrames = 5)
     {
         if (p.BuffVampTicks <= 0 && p.TigerVampTicks <= 0 && !(p.IsPetFused && p.FusionPetLineId == "flame_tiger")) return;
         if (p.IsFusionArmorVisible && p.Class == PlayerClass.Swordsman) return; // Closed-visor Dragon/Tiger knight helmets already have painted luminous visor eyes
-        bool isMage = p.Class == PlayerClass.Mage;
-
-        // Exact measured pupil pixel centers (lx, ly, rx, ry) in 256x256 frame space:
-        (float lx, float ly, float rx, float ry) = isMage
+        int effFrame = renderFrameIdx >= 0 ? renderFrameIdx : frameIdx;
+        // Exact measured pupil pixel centers (lx, ly, rx, ry; rx < 0 means 1-eye side-profile pose!) in 256x256 frame space:
+        (float lx, float ly, float rx, float ry) = p.Class == PlayerClass.Mage
             ? (Math.Clamp(frameIdx, 0, 4) switch
             {
                 1 => (132.5f, 107.0f, 157.4f, 107.6f),
@@ -1982,14 +2083,47 @@ public partial class MainGame
                 4 => (136.9f, 110.5f, 161.4f, 112.0f),
                 _ => (128.0f, 106.0f, 152.8f, 106.1f)
             })
-            : (Math.Clamp(frameIdx, 0, 4) switch
-            {
-                1 => (145.6f, 85.1f, 168.6f, 85.7f),
-                2 => (147.0f, 86.4f, 170.1f, 87.3f),
-                3 => (145.7f, 93.5f, 168.5f, 97.0f),
-                4 => (145.3f, 96.1f, 168.6f, 97.7f),
-                _ => (140.2f, 83.1f, 164.1f, 83.4f)
-            });
+            : (p.Class == PlayerClass.Archer
+                ? (sheetTotalFrames == 1
+                    ? (138.0f, 80.5f, -1f, -1f)
+                    : (p.IsFusionArmorVisible && p.FusionPetLineId == "frost_dragon"
+                        ? (Math.Clamp(effFrame, 0, 5) switch
+                        {
+                            1 => (141.0f, 93.0f, -1f, -1f),
+                            2 => (148.5f, 95.5f, -1f, -1f),
+                            3 => (126.5f, 93.5f, 151.0f, 92.0f),
+                            4 => (141.0f, 94.5f, -1f, -1f),
+                            5 => (132.5f, 89.5f, 154.0f, 90.0f),
+                            _ => (139.0f, 92.5f, -1f, -1f)
+                        })
+                        : (p.IsFusionArmorVisible && p.FusionPetLineId == "flame_tiger"
+                            ? (Math.Clamp(effFrame, 0, 5) switch
+                            {
+                                1 => (142.0f, 87.5f, -1f, -1f),
+                                2 => (149.5f, 89.5f, -1f, -1f),
+                                3 => (129.0f, 86.5f, 151.5f, 87.5f),
+                                4 => (139.5f, 90.5f, -1f, -1f),
+                                5 => (140.0f, 83.0f, -1f, -1f),
+                                _ => (140.0f, 87.5f, -1f, -1f)
+                            })
+                            : (sheetTotalFrames == 12
+                                ? (145.5f, 86.5f, -1f, -1f)
+                                : (Math.Clamp(effFrame, 0, 4) switch
+                                {
+                                    1 => (141.0f, 83.0f, -1f, -1f),
+                                    2 => (149.5f, 88.5f, -1f, -1f),
+                                    3 => (122.0f, 86.0f, 148.5f, 87.0f),
+                                    4 => (149.0f, 88.5f, -1f, -1f),
+                                    _ => (137.0f, 83.0f, -1f, -1f)
+                                })))))
+                : (Math.Clamp(frameIdx, 0, 4) switch
+                {
+                    1 => (145.6f, 85.1f, 168.6f, 85.7f),
+                    2 => (147.0f, 86.4f, 170.1f, 87.3f),
+                    3 => (145.7f, 93.5f, 168.5f, 97.0f),
+                    4 => (145.3f, 96.1f, 168.6f, 97.7f),
+                    _ => (140.2f, 83.1f, 164.1f, 83.4f)
+                }));
 
         int vTier = (p.TigerVampTicks > 0 && p.BuffVampTicks > 0) ? 3 : (p.TigerVampTicks > 0 ? 2 : Math.Clamp(p.BuffVampTier, 1, 3));
         float vTierMul = 0.80f + 0.10f * vTier; // Tier 1=0.90x, Tier 2=1.00x, Tier 3=1.10x
@@ -2038,8 +2172,9 @@ public partial class MainGame
             }
         }
 
-        DrawGlowingCrimsonEye(eyeL, isFrontEye: false);
-        DrawGlowingCrimsonEye(eyeR, isFrontEye: true);
+        DrawGlowingCrimsonEye(eyeL, isFrontEye: rx < 0f);
+        if (rx > 0f)
+            DrawGlowingCrimsonEye(eyeR, isFrontEye: true);
     }
 
     /// <summary>

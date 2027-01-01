@@ -484,6 +484,11 @@ public static class SaveMigrator
             }
             it.EnhanceLevel = Math.Clamp(it.EnhanceLevel, 0, 15);
             it.InfuseLevel = Math.Max(1, it.InfuseLevel);
+            if (it.Slot == EquipSlot.Weapon && it.Category == WeaponCategory.Arrow && it.ArrowPierce <= 0)
+            {
+                if (it.BaseArrowPierce <= 0) it.BaseArrowPierce = 1;
+                it.ArrowPierce = it.BaseArrowPierce + (it.EnhanceLevel / 3);
+            }
             it.Affixes ??= new List<string>();
             it.SocketedGems ??= new List<string>();
             it.CustomStats ??= new Dictionary<string, float>();
@@ -506,6 +511,7 @@ public static class SaveMigrator
         for (int pi = 0; pi < data.Players.Count; pi++)
         {
             var sp = data.Players[pi];
+            if (!Enum.IsDefined(typeof(PlayerClass), sp.Class)) sp.Class = PlayerClass.Swordsman;
             sp.Level = Math.Max(1, sp.Level);
             sp.Exp = Math.Max(0, sp.Exp);
             sp.SkillPoints = Math.Max(0, sp.SkillPoints);

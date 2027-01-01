@@ -22,7 +22,7 @@ public partial class MainGame
     private static readonly Rect2 BtnHudMuteAdjustedRect = new(534f, 434f, 101f, 28f);
     private static readonly Rect2 BtnHudUpdateRect       = new(645f, 434f, 101f, 28f);
     private static readonly Rect2 UpdateModalRect        = new(310f, 118f, 660f, 484f);
-    private static readonly Rect2 BtnUpdateCloseRect     = new(904f, 164f, 48f, 48f);
+    private static Rect2 BtnUpdateCloseRect              => GetModalRubyCloseRect(UpdateModalRect);
     private static readonly Rect2 BtnUpdateMirrorRect    = new(746f, 232f, 142f, 28f);
     private static readonly Rect2 BtnUpdatePrimaryRect   = new(388f, 484f, 184f, 38f);
     private static readonly Rect2 BtnUpdateGithubRect    = new(584f, 484f, 166f, 38f);
@@ -80,6 +80,7 @@ public partial class MainGame
 
         if (System.Environment.GetEnvironmentVariable("SHENBING_UPDATE_UI_AUDIT") == "1")
             _updateUiAuditMode = true;
+        CheckInitPlaytestAudit();
 
         string? cliUpdatedFrom = null;
         var args = OS.GetCmdlineUserArgs();
@@ -113,6 +114,7 @@ public partial class MainGame
 
     private void TickAutoUpdater()
     {
+        if (TickPlaytestAuditIfActive()) return;
         if (_updateUiAuditMode)
         {
             RunUpdateUiAuditTick();
@@ -476,9 +478,17 @@ public partial class MainGame
             return true;
         }
 
+        if (@event is InputEventMouseMotion mmUpd)
+        {
+            _mousePos = EventMouseToCanvas(mmUpd);
+            QueueRedraw();
+            return true;
+        }
+
         if (@event is InputEventMouseButton mb && mb.Pressed && mb.ButtonIndex == MouseButton.Left)
         {
-            Vector2 mp = mb.Position;
+            Vector2 mp = EventMouseToCanvas(mb);
+            _mousePos = mp;
             if (BtnUpdateCloseRect.HasPoint(mp) || BtnUpdateCancelBtnRect.HasPoint(mp))
             {
                 CloseUpdateModal();
@@ -586,12 +596,8 @@ public partial class MainGame
         }
 
         DrawStringShadow(new Vector2(430f, 167f), "版本更新与数据同步", 18, new Color("#fef08a"), HorizontalAlignment.Center, 420f);
-        if (BtnUpdateCloseRect.HasPoint(_mousePos))
-        {
-            if (_texSoftRadialGlow != null)
-                DrawTextureRect(_texSoftRadialGlow, BtnUpdateCloseRect.Grow(6f), false, new Color(1f, 0.92f, 0.48f, 0.45f));
-            DrawArc(BtnUpdateCloseRect.GetCenter(), 20f, 0f, MathF.Tau, 24, new Color(1f, 0.92f, 0.48f, 0.90f), 2.0f);
-        }
+        if (BtnUpdateCloseRect.HasPoint(_mousePos) && _texSoftRadialGlow != null)
+            DrawTextureRect(_texSoftRadialGlow, BtnUpdateCloseRect.Grow(6f), false, new Color(1f, 0.92f, 0.48f, 0.46f));
 
         // 2. Top Dark-Wood Version & Mirror Switcher Plaque
         Rect2 topPlaque = new(384f, 226f, 512f, 40f);

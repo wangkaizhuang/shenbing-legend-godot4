@@ -74,6 +74,7 @@ public sealed class HomingOrbSystem
             orb.FusionStarLevel = fTheme > 0 ? owner.FusionStarLevel : 0;
             orb.Pos = new Vec2(owner.Pos.X + owner.Width * 0.5f, owner.Pos.Y + owner.Height * 0.4f);
             orb.Vel = new Vec2(0f, 0f);
+            orb.CurveSign = (i % 2 == 0) ? -0.95f : 0.95f;
             orb.TargetEnemyId = -1;
             return true;
         }
@@ -93,7 +94,7 @@ public sealed class HomingOrbSystem
             orb.OwnerPlayerIndex = owner.PlayerIndex;
             orb.SpawnOrdinal = spawned;
             orb.OrbitAngle = spawned * (MathF.Tau / count);
-            orb.OrbitTicksLeft = 15;
+            orb.OrbitTicksLeft = 16;
             orb.LaunchDelayTicks = spawned % 2; // Simultaneous burst-scatter right after the spin!
             orb.FlightTicks = 0;
             orb.MaxLifetimeTicks = 240;
@@ -135,16 +136,21 @@ public sealed class HomingOrbSystem
             float score = d - (e.IsBoss ? 140f : 0f) + ((i + slotBias) % cnt) * 26f;
             if (score < bestScore) { bestScore = score; best = e; }
         }
-        return best ?? _validTargets[slotBias % cnt];
+        return best;
     }
 
     public void Tick(IReadOnlyList<PlayerEntity> players, IReadOnlyList<EnemyEntity> enemies, Action<HomingOrbEntity, EnemyEntity> onHit)
     {
         _validTargets.Clear();
+        bool anyLivingEnemy = false;
         for (int i = 0; i < enemies.Count; i++)
         {
             var e = enemies[i];
-            if (!e.Dead && e.InvulnTicks <= 0) _validTargets.Add(e);
+            if (!e.Dead)
+            {
+                anyLivingEnemy = true;
+                if (e.InvulnTicks <= 0) _validTargets.Add(e);
+            }
         }
 
         for (int i = 0; i < Pool.Length; i++)
@@ -164,11 +170,14 @@ public sealed class HomingOrbSystem
 
             if (orb.Phase == OrbPhase.Orbit)
             {
-                orb.OrbitAngle += 0.22f;
-                // Keep fireball ring centered neatly on Mage's torso so bottom fireballs stay above grass floor
+                orb.OrbitAngle += 0.24f;
+                // Smooth spiral expansion from Mage core (16px -> 50x38px) during initial conjure before radial scatter!
                 float cx = owner.Hurtbox.Center.X;
                 float cy = MathF.Min(owner.Hurtbox.Center.Y - 6f, SimulationWorld.GroundY - 46f);
-                orb.Pos = new Vec2(cx + MathF.Cos(orb.OrbitAngle) * 44f, cy + MathF.Sin(orb.OrbitAngle) * 34f);
+                float expand = orb.FlightTicks == 0
+                    ? Math.Clamp(1f - (orb.OrbitTicksLeft / 16f) * 0.45f, 0.55f, 1.0f)
+                    : 1.0f;
+                orb.Pos = new Vec2(cx + MathF.Cos(orb.OrbitAngle) * (60f * expand), cy + MathF.Sin(orb.OrbitAngle) * (44f * expand));
                 if (orb.TargetEnemyId < 0 || FindTargetById(orb.TargetEnemyId) == null)
                 {
                     var t = PickBestTarget(orb.Pos, orb.SpawnOrdinal);
@@ -179,12 +188,29 @@ public sealed class HomingOrbSystem
                 else
                 {
                     orb.Phase = OrbPhase.Homing;
-                    // Burst radially outward from the ring before curving cleanly toward targets!
-                    orb.Vel = new Vec2(MathF.Cos(orb.OrbitAngle) * 7.8f, MathF.Sin(orb.OrbitAngle) * 6.2f);
+                    // Graceful petal-arc outward bloom with tangential swirl so comets float outward smoothly before curving in!
+                    float swirl = (orb.SpawnOrdinal % 2 == 0) ? 0.28f : -0.28f;
+                    float launchAng = orb.OrbitAngle + swirl;
+                    orb.Vel = new Vec2(MathF.Cos(launchAng) * 6.6f, MathF.Sin(launchAng) * 5.6f);
                     if (orb.TargetEnemyId < 0 || FindTargetById(orb.TargetEnemyId) == null)
                     {
                         var t = PickBestTarget(orb.Pos, orb.SpawnOrdinal);
                         orb.TargetEnemyId = t?.Id ?? -1;
+                    }
+                    var initTarget = orb.TargetEnemyId >= 0 ? FindTargetById(orb.TargetEnemyId) : null;
+                    float tier = 0.86f + (orb.SpawnOrdinal % 3) * 0.20f; // Concentric layered curve fan (0.86 / 1.06 / 1.26)
+                    if (initTarget != null)
+                    {
+                        Vec2 initLos = (initTarget.Hurtbox.Center - orb.Pos).Normalized();
+                        float cross = initLos.X * orb.Vel.Y - initLos.Y * orb.Vel.X;
+                        if (MathF.Abs(cross) > 2.2f)
+                            orb.CurveSign = MathF.Sign(cross) * tier;
+                        else
+                            orb.CurveSign = ((orb.SpawnOrdinal % 2 == 0) ? -1f : 1f) * (0.96f + (orb.SpawnOrdinal % 3) * 0.16f);
+                    }
+                    else
+                    {
+                        orb.CurveSign = ((orb.SpawnOrdinal % 2 == 0) ? -1f : 1f) * tier;
                     }
                 }
                 continue;
@@ -208,21 +234,42 @@ public sealed class HomingOrbSystem
 
             if (target != null)
             {
-                float ramp = Math.Clamp(orb.FlightTicks / 45f, 0f, 1f);
-                float spd = 11.8f + ramp * 3.0f;
-                float turn = 0.24f + ramp * 0.18f;
                 var toTarget = target.Hurtbox.Center - orb.Pos;
-                var desired = toTarget.Normalized() * spd;
+                float dist = toTarget.Length();
+                var losDir = dist > 1e-4f ? toTarget * (1f / dist) : new Vec2(1f, 0f);
+
+                // Graceful curved-arc guidance: unhurried sweeping petal-arcs (~6.5->9.5 px/tick) with crisp terminal dive onto target!
+                float timeArc = Math.Clamp(1f - (orb.FlightTicks - 4f) / 34f, 0f, 1f);
+                float distArc = Math.Clamp((dist - 40f) / 160f, 0f, 1f);
+                float theta = orb.CurveSign * 0.94f * timeArc * distArc;
+                float cosT = MathF.Cos(theta);
+                float sinT = MathF.Sin(theta);
+                var aimDir = new Vec2(losDir.X * cosT - losDir.Y * sinT, losDir.X * sinT + losDir.Y * cosT);
+
+                // Keep low-swooping underhand curves skimming cleanly above the floor
+                if (orb.Pos.Y >= SimulationWorld.GroundY - 54f && aimDir.Y > 0.06f)
+                    aimDir = new Vec2(aimDir.X, MathF.Min(aimDir.Y, 0.02f)).Normalized();
+
+                float ramp = Math.Clamp(orb.FlightTicks / 56f, 0f, 1f);
+                float closeLock = Math.Clamp(1f - (dist - 36f) / 115f, 0f, 1f);
+                float spd = 6.5f + ramp * 2.8f + closeLock * 1.4f;
+                float turn = 0.088f + ramp * 0.17f + closeLock * 0.16f;
+                var desired = aimDir * spd;
                 orb.Vel = new Vec2(orb.Vel.X + (desired.X - orb.Vel.X) * turn, orb.Vel.Y + (desired.Y - orb.Vel.Y) * turn);
                 // Prevent 180-degree U-turn lerp from stalling orb velocity through zero
                 float vLen = orb.Vel.Length();
-                float minTurnSpd = spd * 0.78f;
+                float minTurnSpd = spd * 0.80f;
                 if (vLen > 1e-4f && vLen < minTurnSpd)
                     orb.Vel = orb.Vel * (minTurnSpd / vLen);
                 else if (vLen <= 1e-4f)
                     orb.Vel = desired;
 
                 orb.Pos += orb.Vel;
+                if (orb.Pos.Y > SimulationWorld.GroundY - 16f)
+                {
+                    orb.Pos = new Vec2(orb.Pos.X, SimulationWorld.GroundY - 16f);
+                    if (orb.Vel.Y > 0f) orb.Vel = new Vec2(orb.Vel.X, -orb.Vel.Y * 0.35f);
+                }
 
                 if ((target.Hurtbox.Center - orb.Pos).Length() <= target.Width * 0.55f + 13f)
                 {
@@ -235,11 +282,8 @@ public sealed class HomingOrbSystem
             else
             {
                 // 无可锁定目标时返回宿主短暂环绕（若场上仍有处于短暂无敌帧的存活敌人则温和计步，不瞬间自毁）
-                bool anyLivingEnemy = false;
-                for (int ei = 0; ei < enemies.Count; ei++)
-                    if (!enemies[ei].Dead) { anyLivingEnemy = true; break; }
                 orb.FlightTicks += anyLivingEnemy ? 2 : 8;
-                if (orb.FlightTicks >= 200)
+                if (orb.FlightTicks >= orb.MaxLifetimeTicks)
                 {
                     orb.Active = false;
                     orb.Phase = OrbPhase.Recycled;

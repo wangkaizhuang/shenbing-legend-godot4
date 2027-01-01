@@ -42,32 +42,42 @@ public static class StatAggregator
     /// </summary>
     public static void ComputeInto(PlayerEntity p, StatBlock s)
     {
-        s.MaxHp = (p.Class == PlayerClass.Swordsman ? 220 : 165) + (p.Level - 1) * (p.Class == PlayerClass.Swordsman ? 30 : 22);
-        s.MaxMp = (p.Class == PlayerClass.Mage ? 108 : 96) + (p.Level - 1) * (p.Class == PlayerClass.Mage ? 22 : 15);
-        s.Atk = (p.Class == PlayerClass.Swordsman ? 11 : 6) + (p.Level - 1) * 2.4f;
+        s.MaxHp = (p.Class == PlayerClass.Swordsman ? 220 : (p.Class == PlayerClass.Archer ? 190 : 165))
+            + (p.Level - 1) * (p.Class == PlayerClass.Swordsman ? 21 : (p.Class == PlayerClass.Archer ? 17 : 14));
+        s.MaxMp = (p.Class == PlayerClass.Mage ? 108 : (p.Class == PlayerClass.Archer ? 100 : 96))
+            + (p.Level - 1) * (p.Class == PlayerClass.Mage ? 20 : (p.Class == PlayerClass.Archer ? 15 : 13));
+        s.Atk = (p.Class == PlayerClass.Swordsman ? 11 : (p.Class == PlayerClass.Archer ? 10.5f : 6))
+            + (p.Level - 1) * (p.Class == PlayerClass.Archer ? 2.35f : 2.4f);
         s.Mag = (p.Class == PlayerClass.Mage ? 12 : 5) + (p.Level - 1) * 2.5f;
-        s.Def = 8 + (p.Level - 1) * 2.0f;
+        s.Def = (p.Class == PlayerClass.Archer ? 7.5f : 8f) + (p.Level - 1) * (p.Class == PlayerClass.Archer ? 0.85f : 0.95f);
         s.Acc = 0.0f;
-        s.Eva = 0.02f;
-        s.CritRate = 0.08f;
+        s.Eva = p.Class == PlayerClass.Archer ? 0.04f : 0.02f;
+        s.CritRate = p.Class == PlayerClass.Archer ? 0.09f : 0.08f;
         s.CritDmg = 1.75f;
         s.AttackSpeed = 1.0f;
-        s.MoveSpeed = 1.0f;
+        s.MoveSpeed = p.Class == PlayerClass.Archer ? 1.03f : 1.0f;
+        s.BowRangeMult = 1.0f;
+        s.ArrowPierceCount = 0;
+        s.AirTripleBonusSet = false;
+        s.PierceRampBonusSet = false;
         s.Cdr = 0.0f;
         s.LifeSteal = 0.0f;
         s.FlatPen = 0.0f;
         s.PctPen = 0.0f;
         s.BlockChance = 0.0f;
-        s.MpRegenPerSec = 2.0f + (p.Level - 1) * 0.28f;
+        s.MpRegenPerSec = 1.0f + (p.Level - 1) * 0.26f;
         if (p.Level > 16)
         {
             int masteryLv = p.Level - 16;
-            s.MaxHp += masteryLv * 18f;
-            s.Def += masteryLv * 1.8f;
+            s.MaxHp += masteryLv * 8f;
+            s.Def += masteryLv * 0.65f;
         }
 
         var lo = p.Loadouts[p.ActiveLoadoutIndex];
-        int skCnt = 0, bsCnt = 0, bmCnt = 0, fmCnt = 0, bvCnt = 0, otherCnt = 0;
+        int skCnt = 0, bsCnt = 0, bmCnt = 0, fmCnt = 0, bvCnt = 0, whCnt = 0, shCnt = 0;
+        string? unkSid0 = null, unkSid1 = null, unkSid2 = null;
+        int unkCnt0 = 0, unkCnt1 = 0, unkCnt2 = 0;
+        Dictionary<string, int>? unkExtra = null;
 
         void CountSetAndGems(ItemInstance? item)
         {
@@ -81,7 +91,18 @@ public static class StatAggregator
                     case "blazing_mage": bmCnt++; break;
                     case "frost_mystic": fmCnt++; break;
                     case "beast_sovereign": bvCnt++; break;
-                    default: otherCnt++; break;
+                    case "wind_hunter": whCnt++; break;
+                    case "sky_hawkeye": shCnt++; break;
+                    default:
+                        if (unkSid0 == null || unkSid0 == sid) { unkSid0 = sid; unkCnt0++; }
+                        else if (unkSid1 == null || unkSid1 == sid) { unkSid1 = sid; unkCnt1++; }
+                        else if (unkSid2 == null || unkSid2 == sid) { unkSid2 = sid; unkCnt2++; }
+                        else
+                        {
+                            unkExtra ??= new Dictionary<string, int>(4);
+                            unkExtra[sid] = unkExtra.GetValueOrDefault(sid) + 1;
+                        }
+                        break;
                 }
             }
             var gems = item.SocketedGems;
@@ -119,6 +140,9 @@ public static class StatAggregator
             else if (w.Category == WeaponCategory.Scythe) s.PctPen += 0.15f;
             else if (w.Category == WeaponCategory.Greatsword) s.PctPen += 0.08f;
             else if (w.Category == WeaponCategory.Dagger) s.FlatPen += 12f;
+            else if (w.Category == WeaponCategory.Arrow && w.WeaponSubKind == 0) s.PctPen += 0.13f;
+            else if (w.Category == WeaponCategory.Arrow && w.WeaponSubKind == 1) s.CritDmg += 0.08f;
+            else if (w.Category == WeaponCategory.Bow && w.WeaponSubKind == 1) s.CritDmg += 0.08f;
             CountSetAndGems(w);
         }
 
@@ -132,6 +156,34 @@ public static class StatAggregator
                 s.AttackSpeed = w.AttackSpeed;
             }
         }
+        else if (p.Class == PlayerClass.Archer)
+        {
+            var arrowIt = FindInBag(p.Inventory, lo.RightHandUuid);
+            var bowIt = FindInBag(p.Inventory, lo.LeftHandUuid);
+            if (arrowIt != null)
+            {
+                AddWeaponStats(arrowIt, 1.0f);
+                s.ArrowPierceCount += Math.Max(1, arrowIt.ArrowPierce);
+            }
+            if (bowIt != null)
+            {
+                AddWeaponStats(bowIt, 1.0f);
+                int bowInfExtra = bowIt.IsGodWeapon ? Math.Clamp(bowIt.InfuseLevel - 1, 0, 4) : 0;
+                float bowInfuse = bowIt.IsGodWeapon ? (1f + ForgeAndEconomyService.GetInfuseStatBonusPct(bowIt.InfuseLevel)) : 1f;
+                if (bowInfExtra > 0)
+                {
+                    s.Atk += bowInfExtra * 3.5f;
+                    s.CritRate += bowInfExtra * 0.006f;
+                }
+                s.BowRangeMult += bowIt.BowRangeBonus * bowInfuse;
+                float arrowSpdBlend = arrowIt != null ? (1f + (arrowIt.AttackSpeed - 1.24f) * 0.35f) : 1f;
+                s.AttackSpeed = bowIt.AttackSpeed * arrowSpdBlend * (1f + bowInfExtra * 0.015f);
+            }
+            else if (arrowIt != null)
+            {
+                s.AttackSpeed = arrowIt.AttackSpeed;
+            }
+        }
         else
         {
             var rw = FindInBag(p.Inventory, lo.RightHandUuid);
@@ -139,7 +191,7 @@ public static class StatAggregator
             if (rw != null) AddWeaponStats(rw, 1.0f);
             if (lw != null)
             {
-                AddWeaponStats(lw, 0.68f);
+                AddWeaponStats(lw, rw == null ? 1.0f : 0.68f);
                 if (lw.Category is WeaponCategory.Tome or WeaponCategory.OrbFocus)
                 {
                     s.Cdr += 0.08f;
@@ -170,11 +222,12 @@ public static class StatAggregator
             s.BlockChance += gear.BlockChance;
             s.MoveSpeed += gear.MoveSpeedBonus;
             s.LifeSteal += gear.LifeSteal;
+            if (gear.ArrowPierce > 0) s.ArrowPierceCount += gear.ArrowPierce;
             CountSetAndGems(gear);
         }
         if (hasMpFocus) s.MaxMp *= 1.12f;
 
-        // 5 大流派套装 2件 / 4件 精确加成（零堆分配）
+        // 7 大流派套装 2件 / 4件 精确加成（零堆分配）
         if (skCnt >= 2) { s.BlockChance += 0.10f; s.MaxHp += 120f; }
         if (skCnt >= 4) { s.Def *= 1.22f; }
 
@@ -190,8 +243,25 @@ public static class StatAggregator
         if (bvCnt >= 2) { s.MoveSpeed += 0.10f; s.Atk *= 1.10f; s.Mag *= 1.10f; }
         if (bvCnt >= 4) { s.CritRate += 0.08f; s.MpRegenPerSec += 2.5f; }
 
-        if (otherCnt >= 2) { s.Atk *= 1.08f; s.Mag *= 1.08f; }
-        if (otherCnt >= 4) { s.CritRate += 0.10f; s.Def *= 1.15f; }
+        if (whCnt >= 2) { s.AttackSpeed *= 1.12f; s.MoveSpeed += 0.08f; }
+        if (whCnt >= 4) { s.CritRate += 0.08f; s.Eva += 0.06f; s.AirTripleBonusSet = true; }
+
+        if (shCnt >= 2) { s.CritRate += 0.10f; s.BowRangeMult += 0.15f; }
+        if (shCnt >= 4) { s.ArrowPierceCount += 1; s.CritDmg += 0.22f; s.PctPen += 0.08f; s.PierceRampBonusSet = true; }
+
+        void ApplyGenericSetBonus(int cnt)
+        {
+            if (cnt >= 2) { s.Atk *= 1.08f; s.Mag *= 1.08f; }
+            if (cnt >= 4) { s.CritRate += 0.10f; s.Def *= 1.15f; }
+        }
+        if (unkCnt0 >= 2) ApplyGenericSetBonus(unkCnt0);
+        if (unkCnt1 >= 2) ApplyGenericSetBonus(unkCnt1);
+        if (unkCnt2 >= 2) ApplyGenericSetBonus(unkCnt2);
+        if (unkExtra != null)
+        {
+            foreach (var kv in unkExtra)
+                if (kv.Value >= 2) ApplyGenericSetBonus(kv.Value);
+        }
 
         if (p.Level > 16)
         {
@@ -219,9 +289,10 @@ public static class StatAggregator
         if (p.IsPetFusionBusy)
         {
             bool f4 = p.FusionEvoForm >= 4;
+            float fStarScale = 1f + Math.Clamp(p.FusionStarLevel, 0, 3) * 0.03f;
             if (p.FusionPetLineId == "frost_dragon")
             {
-                float powMult = 1f + (f4 ? 0.32f : 0.24f);
+                float powMult = 1f + (f4 ? 0.32f : 0.24f) * fStarScale;
                 s.Atk *= powMult;
                 s.Mag *= powMult;
                 s.CritRate += f4 ? 0.12f : 0.09f;
@@ -233,7 +304,7 @@ public static class StatAggregator
             }
             else if (p.FusionPetLineId == "flame_tiger")
             {
-                float powMult = 1f + (f4 ? 0.28f : 0.22f);
+                float powMult = 1f + (f4 ? 0.28f : 0.22f) * fStarScale;
                 s.Atk *= powMult;
                 s.Mag *= powMult;
                 s.CritRate += f4 ? 0.12f : 0.10f;
@@ -272,6 +343,18 @@ public static class StatAggregator
         s.Eva = Math.Clamp(s.Eva, 0.0f, 0.50f);
         s.BlockChance = Math.Clamp(s.BlockChance, 0.0f, 0.65f);
         s.LifeSteal = Math.Clamp(s.LifeSteal, 0.0f, 0.30f);
+        if (s.BowRangeMult > 1.85f)
+        {
+            float rngOverflow = s.BowRangeMult - 1.85f;
+            s.Atk *= 1f + rngOverflow * 0.18f;
+        }
+        s.BowRangeMult = Math.Clamp(s.BowRangeMult, 0.85f, 1.95f);
+        if (s.AttackSpeed > 2.20f)
+        {
+            float asOverflow = s.AttackSpeed - 2.20f;
+            s.Atk *= 1f + asOverflow * 0.22f;
+            s.Mag *= 1f + asOverflow * 0.22f;
+        }
         s.AttackSpeed = Math.Clamp(s.AttackSpeed, 0.50f, 2.20f);
         s.MoveSpeed = Math.Clamp(s.MoveSpeed, 0.70f, 1.80f);
         s.Cdr = Math.Clamp(s.Cdr, 0.0f, 0.45f);

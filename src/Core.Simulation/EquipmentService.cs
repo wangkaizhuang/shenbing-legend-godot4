@@ -16,13 +16,20 @@ public sealed class EquipmentService
         if (p.Level < item.LevelReq)
             return (false, $"等级不足：需要 Lv.{item.LevelReq} 才能佩戴【{item.Name}】");
 
-        // 严格副手规则：
-        // 1) 副手专精装备（盾牌/魔典/法球/战旗）只能装入副手槽
-        if (item.IsOffHandOnly && !toLeftHand)
-            return (false, $"【{item.Name}】为副手专精装备，请放入副手槽位");
-        // 2) 副手槽位只能放副手专精装备，不可塞入普通主手武器
-        if (toLeftHand && !item.IsOffHandOnly)
-            return (false, $"副手槽位仅可佩戴盾牌、魔典或战旗，无法放入【{item.Name}】");
+        if (p.Class == PlayerClass.Archer)
+        {
+            if (item.Category == WeaponCategory.Bow && !toLeftHand)
+                return (false, $"【{item.Name}】为左手长弓，请放入左手长弓槽位");
+            if (item.Category == WeaponCategory.Arrow && toLeftHand)
+                return (false, $"【{item.Name}】为右手箭矢，请放入右手箭矢槽位");
+        }
+        else
+        {
+            if (item.IsOffHandOnly && !toLeftHand)
+                return (false, $"【{item.Name}】为副手专精装备，请放入副手槽位");
+            if (toLeftHand && !item.IsOffHandOnly)
+                return (false, $"副手槽位仅可佩戴盾牌、魔典、法珠或战旗，无法放入【{item.Name}】");
+        }
 
         var lo = p.Loadouts[p.ActiveLoadoutIndex];
         if (item.HandType == HandType.TwoHand)

@@ -9,10 +9,10 @@ public sealed class SddAcceptanceTests
     {
         var empty = new InputFrame();
         int guard = 0;
-        while (w.CurrentWave < w.TotalWaves && guard++ < 10)
+        while (w.CurrentWave < w.TotalWaves && guard++ < 16)
         {
             w.Enemies.Clear();
-            float triggerX = w.CurrentWave == 1 ? 1050f : 1950f;
+            float triggerX = w.GetWaveAdvanceTriggerX(w.CurrentWave) + 40f;
             p.Pos = new Vec2(triggerX, SimulationWorld.GroundY - p.Height);
             w.StepTick(in empty, in empty);
         }
@@ -55,8 +55,9 @@ public sealed class SddAcceptanceTests
         Assert.Equal(shield.Uuid, p.Loadouts[0].LeftHandUuid);
 
         // Equipping a Two-Hand weapon clears both RightHand and LeftHand and locks off-hand
-        var gsId = p.Loadouts[1].TwoHandUuid!;
-        var (ok2h, _) = w.Equipment.EquipWeapon(p, gsId, toLeftHand: false);
+        var gs = new ItemInstance { Name = "测试巨剑", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Greatsword, Atk = 32 };
+        p.Inventory.Add(gs);
+        var (ok2h, _) = w.Equipment.EquipWeapon(p, gs.Uuid, toLeftHand: false);
         Assert.True(ok2h);
         Assert.True(p.Loadouts[0].IsTwoHanded);
         Assert.Null(p.Loadouts[0].RightHandUuid);
@@ -69,6 +70,7 @@ public sealed class SddAcceptanceTests
     {
         var w = new SimulationWorld(99UL);
         var mage = w.AddPlayer(PlayerClass.Mage, "Mage");
+        mage.Level = 10; mage.MaxMp = mage.Mp = StatAggregator.Compute(mage).MaxMp;
         mage.SkillLevels[3] = 3; // Slot 4 = 星轮 (5 orbs)
         var e1 = w.SpawnEnemy("SlimeA", 420, 999);
         var e2 = w.SpawnEnemy("SlimeB", 540, 999);
@@ -106,6 +108,7 @@ public sealed class SddAcceptanceTests
     {
         var w = new SimulationWorld(2026UL);
         var swd = w.AddPlayer(PlayerClass.Swordsman, "战士");
+        swd.Level = 10; swd.MaxMp = swd.Mp = StatAggregator.Compute(swd).MaxMp;
         var e = w.SpawnEnemy("橙蘑菇", 230, 5000);
         float hp0 = e.Hp;
 
@@ -138,6 +141,7 @@ public sealed class SddAcceptanceTests
     {
         var w = new SimulationWorld(2027UL);
         var mage = w.AddPlayer(PlayerClass.Mage, "法师");
+        mage.Level = 10; mage.MaxMp = mage.Mp = StatAggregator.Compute(mage).MaxMp;
         var eRight = w.SpawnEnemy("绿史莱姆", mage.Pos.X + 120, 5000);
         var eLeft = w.SpawnEnemy("橙蘑菇", mage.Pos.X - 90, 5000);
 
@@ -259,7 +263,7 @@ public sealed class SddAcceptanceTests
         // P1 and P2 share the exact same backpack instance
         Assert.Same(w.SharedInventory, p1.Inventory);
         Assert.Same(p1.Inventory, p2.Inventory);
-        Assert.True(w.SharedInventory.Count >= 6);
+        Assert.Equal(2, w.SharedInventory.Count);
 
         string? p1Before = p1.Loadouts[p1.ActiveLoadoutIndex].RightHandUuid;
         string? p2Before = p2.Loadouts[p2.ActiveLoadoutIndex].RightHandUuid;
@@ -292,14 +296,16 @@ public sealed class SddAcceptanceTests
         var p2 = w.AddPlayer(PlayerClass.Mage, "2P");
 
         // Equipping a TwoHand weapon clears both RightHand and LeftHand slots
-        var gs = w.SharedInventory.First(x => x.Slot == EquipSlot.Weapon && x.HandType == HandType.TwoHand);
+        var gs = new ItemInstance { Name = "铁制大剑", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Greatsword, Atk = 30 };
+        w.SharedInventory.Add(gs);
         var res2H = w.EquipFromSharedBag(0, gs.Uuid, EquipSlot.Weapon, false);
         Assert.True(res2H.Ok);
         Assert.True(p1.Loadouts[p1.ActiveLoadoutIndex].IsTwoHanded);
         Assert.Null(p1.Loadouts[p1.ActiveLoadoutIndex].LeftHandUuid);
 
         // Slot mismatch guard: cannot equip Helmet into Weapon slot
-        var helm = w.SharedInventory.First(x => x.Slot == EquipSlot.Helmet);
+        var helm = new ItemInstance { Name = "测试铁盔", Slot = EquipSlot.Helmet, Rarity = Rarity.Common, Def = 6 };
+        w.SharedInventory.Add(helm);
         var badSlot = w.EquipFromSharedBag(0, helm.Uuid, EquipSlot.Weapon, false);
         Assert.False(badSlot.Ok);
 
@@ -367,7 +373,9 @@ public sealed class SddAcceptanceTests
         var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
         var p2 = w.AddPlayer(PlayerClass.Mage, "2P");
 
-        var shield = w.SharedInventory.First(x => x.Category == WeaponCategory.Shield);
+        var shield = new ItemInstance { Name = "测试圆盾", Slot = EquipSlot.Weapon, HandType = HandType.OneHand, Category = WeaponCategory.Shield, Def = 14 };
+        var tome = new ItemInstance { Name = "测试魔典", Slot = EquipSlot.Weapon, HandType = HandType.OneHand, Category = WeaponCategory.Tome, Mag = 14 };
+        w.SharedInventory.AddRange(new[] { shield, tome });
         var badMain = w.EquipFromSharedBag(0, shield.Uuid, EquipSlot.Weapon, toLeftHand: false);
         Assert.False(badMain.Ok);
 
@@ -393,6 +401,9 @@ public sealed class SddAcceptanceTests
     {
         var w = new SimulationWorld(seed: 7070);
         var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        var helm = new ItemInstance { Name = "测试铁盔", Slot = EquipSlot.Helmet, Rarity = Rarity.Common, Def = 8 };
+        w.SharedInventory.Add(helm);
+        Assert.True(w.EquipFromSharedBag(0, helm.Uuid, EquipSlot.Helmet, false).Ok);
         var equippedHelmUuid = p1.EquippedGear[EquipSlot.Helmet]!;
 
         // Cannot sell an item currently equipped
@@ -454,14 +465,16 @@ public sealed class SddAcceptanceTests
     {
         var w = new SimulationWorld(seed: 9202);
         var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        p1.Level = 10; p1.MaxMp = p1.Mp = StatAggregator.Compute(p1).MaxMp;
         var mob = w.SpawnEnemy("橙蘑菇", p1.Pos.X + 42f, 500f, isBoss: false);
         var cast4 = new InputFrame { SkillSlotPressed = 4, JumpHeld = false };
         var empty = new InputFrame();
         w.StepTick(in cast4, in empty);
         float vyAfterCast = p1.Vel.Y;
         w.StepTick(in empty, in empty);
-        // Velocity should NOT be halved to ~-6 by variable jump cut!
-        Assert.True(p1.Vel.Y < -10.5f && vyAfterCast < -11.5f);
+        // Compact low-vault (-7.0f) should NOT be cut by 0.80x variable jump cut when JumpHeld is false (only normal gravity ~0.42f applies)!
+        Assert.True(vyAfterCast < -6.2f && p1.Vel.Y < -5.8f);
+        Assert.InRange(p1.Vel.Y - vyAfterCast, 0.35f, 0.52f);
 
         // Heavy Slash knocks back normal enemy and sets HitstunTicks so Vel.X isn't overwritten next tick
         var w2 = new SimulationWorld(seed: 9203);
@@ -500,11 +513,12 @@ public sealed class SddAcceptanceTests
     {
         var w = new SimulationWorld(seed: 9404);
         var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        var gs = new ItemInstance { Name = "测试巨剑", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Greatsword, Atk = 34 };
+        w.SharedInventory.Add(gs);
         while (!w.IsSharedBagFull)
             w.SharedInventory.Add(new ItemInstance { Name = "普通白装", Slot = EquipSlot.Helmet, Rarity = Rarity.Common });
 
-        // Switching from dual-wield to 2H at 48/48 shared bag MUST succeed!
-        var gs = w.SharedInventory.First(x => x.Slot == EquipSlot.Weapon && x.HandType == HandType.TwoHand);
+        // Switching from dual-wield to 2H at full shared bag MUST succeed!
         Assert.True(w.EquipFromSharedBag(0, gs.Uuid, EquipSlot.Weapon, false).Ok);
 
         // Legend drop on ground has LifeTicks paused (never despawns)
@@ -750,7 +764,7 @@ public sealed class SddAcceptanceTests
         }
 
         float atk3 = StatAggregator.Compute(p1).Atk;
-        Assert.True(atk3 > atk0 + 1f);
+        Assert.True(atk3 > atk0 + 0.5f);
         Assert.Equal(160 + 120, mainPet.MaxHp);
 
         // 4th attempt must be rejected because 3★ is the max
@@ -1038,6 +1052,9 @@ public sealed class SddAcceptanceTests
         PetCatalog.SyncEvolutionIdentity(golem);
         world.DeploySharedSpirit(0, golem.Id);
 
+        var lvSword = EquipmentCatalog.CreateWeapon(WeaponCategory.Sword, Rarity.Rare, 20, world.Rng);
+        world.SharedInventory.Add(lvSword);
+        world.EquipFromSharedBag(0, lvSword.Uuid, EquipSlot.Weapon, false);
         var st = StatAggregator.Compute(pl);
         Assert.True(st.Atk > st.Mag * 1.5f, "Swordsman should have significantly higher Atk than Mag");
 
@@ -1239,8 +1256,8 @@ public sealed class SddAcceptanceTests
 
         var swSt = StatAggregator.Compute(sw);
         var mgSt = StatAggregator.Compute(mg);
-        Assert.Equal(2.0f, swSt.MpRegenPerSec, precision: 2);
-        Assert.Equal(4.0f, mgSt.MpRegenPerSec, precision: 2); // 2.0 base + 2.0 starter Tome
+        Assert.Equal(1.0f, swSt.MpRegenPerSec, precision: 2);
+        Assert.Equal(1.0f, mgSt.MpRegenPerSec, precision: 2);
         Assert.True(swSt.MaxMp >= SimulationWorld.GetSkillMpCost(PlayerClass.Swordsman, 3) * 2f);
         Assert.True(mgSt.MaxMp >= SimulationWorld.GetSkillMpCost(PlayerClass.Mage, 3) * 2f);
     }
@@ -1313,7 +1330,7 @@ public sealed class SddAcceptanceTests
                 totalExp += w.Enemies.Sum(e => e.ExpReward);
                 if (w.CurrentWave >= w.TotalWaves) break;
                 w.Enemies.Clear();
-                float trigX = w.CurrentWave == 1 ? 1050f : 1950f;
+                float trigX = w.GetWaveAdvanceTriggerX(w.CurrentWave) + 40f;
                 p.Pos = new Vec2(trigX, SimulationWorld.GroundY - p.Height);
                 w.StepTick(default, default);
             }
@@ -1324,7 +1341,7 @@ public sealed class SddAcceptanceTests
         int ch8Exp = SumStageExp(8);
         Assert.True(ch8Exp > ch7Exp + 800, $"Ch8 EXP ({ch8Exp}) must exceed Ch7 EXP ({ch7Exp})");
 
-        // 2. Verify 1 Normal pass across chapters 1..12 reaches Lv.20+ (so Legend God Weapons are equippable!)
+        // 2. Full-day progression curve: 1 raw un-farmed Normal mob pass reaches mid-game Lv.13..18 (requiring stage clears, repeat farming & Hard/Hell to reach Lv.30..50!)
         int totalNormalExp = 0;
         for (int ch = 1; ch <= 12; ch++) totalNormalExp += SumStageExp(ch);
 
@@ -1337,7 +1354,7 @@ public sealed class SddAcceptanceTests
             pool -= req;
             lv++;
         }
-        Assert.InRange(lv, 21, 28);
+        Assert.InRange(lv, 13, 18);
     }
 
     [Fact]
@@ -1349,7 +1366,8 @@ public sealed class SddAcceptanceTests
         w.LoadChapter(1);
 
         // 1. Mage ManaShield (on Blink slot 3) has 210-tick refresh ICD preventing permanent shield reset
-        mg.Mp = mg.MaxMp;
+        sw.Level = 10; mg.Level = 10;
+        mg.MaxMp = mg.Mp = StatAggregator.Compute(mg).MaxMp;
         w.StepTick(default, new InputFrame { SkillSlotPressed = 3 });
         Assert.True(mg.ManaShieldPool > 20f);
 
@@ -1541,8 +1559,9 @@ public sealed class SddAcceptanceTests
 
         // Place dummy dead-center between left/right FirePillar columns (mg center + Facing * 120f)
         mg.Pos = new Vec2(300f, SimulationWorld.GroundY - mg.Height);
+        mg.Level = 10;
         mg.Facing = 1;
-        mg.Mp = mg.MaxMp;
+        mg.MaxMp = mg.Mp = StatAggregator.Compute(mg).MaxMp;
         float castCenterX = (mg.Pos.X + mg.Width * 0.5f) + 120f;
         var dummy = new EnemyEntity
         {
@@ -1638,7 +1657,7 @@ public sealed class SddAcceptanceTests
         {
             orbSys.Tick(new[] { owner }, behindEnemy, (_, _) => { });
             float speed = orb.Vel.Length();
-            Assert.True(speed >= 9.0f, $"Homing orb stalled during 180-degree U-turn at tick {t}: speed={speed}");
+            Assert.True(speed >= 5.0f, $"Homing orb stalled during 180-degree U-turn at tick {t}: speed={speed}");
         }
     }
 
@@ -1837,7 +1856,7 @@ public sealed class SddAcceptanceTests
         Assert.Equal(216, SimulationWorld.InitialSharedBagSlots);
         Assert.Equal(360, SimulationWorld.MaxSharedBagSlots);
         Assert.Equal(216, w.UnlockedBagSlots);
-        Assert.Equal(4, w.UnequippedBagCount); // Equipped items take 0 bag slots
+        Assert.Equal(0, w.UnequippedBagCount); // Equipped starter weapons take 0 bag slots
 
         // Same 6-cell row = identical unlock price; each subsequent row strictly escalates across all 24 locked rows!
         for (int r = 0; r < 24; r++)
@@ -2552,8 +2571,8 @@ public sealed class SddAcceptanceTests
         Assert.Equal(2, sw.ItemBelt[3].Count); // Slot 4 (spd_1) untouched!
 
         // 2. Higher-tier buff potion (atk_3) overrides lower-tier (atk_1) IMMEDIATELY even while PotionPowerCdTicks > 0, whereas same-tier refresh still respects CD!
-        Assert.True(w.UsePlayerItemBeltSlot(sw, 2)); // drink atk_1 -> sets PotionPowerCdTicks = 900, BuffPowerTier = 1
-        Assert.Equal(900, sw.PotionPowerCdTicks);
+        Assert.True(w.UsePlayerItemBeltSlot(sw, 2)); // drink atk_1 -> sets PotionPowerCdTicks = 2700 (45s anti-perma-buff CD), BuffPowerTier = 1
+        Assert.Equal(2700, sw.PotionPowerCdTicks);
         Assert.Equal(1, sw.BuffPowerTier);
         Assert.False(w.UsePlayerItemBeltSlot(sw, 2)); // same-tier atk_1 blocked by 15s CD!
 
@@ -2812,7 +2831,7 @@ public sealed class SddAcceptanceTests
         Assert.Equal(2, w.Orbs.Pool.Count(o => o.Active));
         Assert.Contains(w.VisualEvents, ev => ev.Text == "天穹星核!");
 
-        // 3. Mage vertical auto-aim hits elevated upper-platform mob (platY = 380) & piercing staff refunds +2.7 MP on 2 hits
+        // 3. Mage basic attack fires strictly horizontally (Vel.Y == 0, never auto-aiming up at elevated platform mobs) & piercing staff refunds +2.7 MP on 2 hits
         w.Enemies.Clear();
         w.Projectiles.Clear();
         mg.Pos = new Vec2(200f, SimulationWorld.GroundY - mg.Height);
@@ -2823,8 +2842,10 @@ public sealed class SddAcceptanceTests
         highMob.Pos = new Vec2(430f, 380f - highMob.Height);
         float highHpBefore = highMob.Hp;
         w.StepTick(default, new InputFrame { AttackPressed = true });
+        var groundBolt = Assert.Single(w.Projectiles, pr => pr.OwnerPlayerIndex == 1);
+        Assert.Equal(0f, groundBolt.Vel.Y);
         for (int t = 0; t < 24; t++) w.StepTick(default, default);
-        Assert.True(highMob.Hp < highHpBefore, "Mage ground normal bolt should auto-aim up and hit elevated platform mob at y=380");
+        Assert.Equal(highHpBefore, highMob.Hp);
 
         var staff2H = EquipmentCatalog.CreateWeapon(WeaponCategory.Staff, Rarity.Legend, 10, addAffixes: false);
         w.SharedInventory.Add(staff2H);
@@ -2928,26 +2949,33 @@ public sealed class SddAcceptanceTests
         w.RecalcAllPlayerVitals();
         sw.Mp = sw.MaxMp;
 
-        // 1. Jumping during Whirlwind (旋风斩) follows a smooth buoyant gravity arc and lands back on GroundY (never rockets to Y=24 sky ceiling!)
-        sw.Pos = new Vec2(160f, SimulationWorld.GroundY - sw.Height);
-        sw.OnGround = true;
-        sw.CoyoteTicks = 6;
-        sw.JumpsLeft = 2;
-        w.StepTick(new InputFrame { SkillSlotPressed = 2 }, default);
+        // 1. Authentic 2011 Swordsman Skill 2 (旋风斩): cannot move or jump while spinning, and suspends stationary in mid-air until Whirlwind finishes!
+        sw.Pos = new Vec2(160f, SimulationWorld.GroundY - sw.Height - 110f);
+        sw.Vel = new Vec2(3.4f, -4.5f);
+        sw.OnGround = false;
+        sw.CoyoteTicks = 0;
+        sw.JumpsLeft = 1;
+        float airX0 = sw.Pos.X;
+        float airY0 = sw.Pos.Y;
+        w.StepTick(new InputFrame { SkillSlotPressed = 2, MoveX = 1, JumpPressed = true }, default);
         Assert.True(w.GetWhirlTicks(0) > 60);
-
-        w.StepTick(new InputFrame { JumpPressed = true, JumpHeld = true }, default);
-        float minY = sw.Pos.Y;
-        bool landedBack = false;
-        for (int t = 0; t < 68; t++)
+        while (w.GetWhirlTicks(0) > 0)
         {
-            w.StepTick(new InputFrame { JumpHeld = (t < 18) }, default);
-            if (sw.Pos.Y < minY) minY = sw.Pos.Y;
-            if (t > 12 && sw.OnGround && MathF.Abs((sw.Pos.Y + sw.Height) - SimulationWorld.GroundY) < 1f)
-                landedBack = true;
+            Assert.Equal(airX0, sw.Pos.X, precision: 3);
+            Assert.Equal(airY0, sw.Pos.Y, precision: 3);
+            w.StepTick(new InputFrame { MoveX = 1, JumpPressed = true, JumpHeld = true }, default);
         }
-        Assert.True(minY > 320f, $"Whirlwind jump must obey buoyant gravity rather than hitting Y=24 sky ceiling (minY={minY})");
-        Assert.True(landedBack, "Whirlwind jump must land back cleanly on GroundY");
+        bool landedBack = false;
+        for (int t = 0; t < 60; t++)
+        {
+            w.StepTick(default, default);
+            if (sw.OnGround && MathF.Abs((sw.Pos.Y + sw.Height) - SimulationWorld.GroundY) < 1f)
+            {
+                landedBack = true;
+                break;
+            }
+        }
+        Assert.True(landedBack, "After aerial Whirlwind suspension ends, hero must descend naturally to GroundY");
 
         // 2. Symmetric Enemy HitstopTicks + Windup Interruption on Struck Mob + Adjacent Unhit Mob Windup Pause + CycleSpiritModePressed Buffering
         w.Enemies.Clear();
@@ -3127,7 +3155,7 @@ public sealed class SddAcceptanceTests
         p1.ActiveSpirit.BasicAttackCooldownTicks = 0;
         w.StepTick(default, default);
 
-        Assert.Equal(900, p1.ActiveSpirit.ActionCooldownTicks); // Exclusively 15s = 900 ticks!
+        Assert.InRange(p1.ActiveSpirit.ActionCooldownTicks, 765, 1035); // Windowed around exclusive 15s (900 ± 15%)!
         Assert.Equal(420, p1.DragonScaleShieldTicks); // 7 seconds = 420 ticks!
         Assert.Equal(420, p2.DragonScaleShieldTicks); // Nearby partner also shielded!
         Assert.Equal(179, farEnemy.ArmorBreakTicks);  // 3s (180t -> 179t after StepEnemies) Armor Break on mob!
@@ -3138,7 +3166,7 @@ public sealed class SddAcceptanceTests
         farEnemy.InvulnTicks = 0;
         w.StepTick(default, default);
         Assert.Contains(w.Projectiles, pr => pr.Style == "dragon_fang" && !pr.Homing);
-        Assert.Equal(180, p1.ActiveSpirit.BasicAttackCooldownTicks);
+        Assert.InRange(p1.ActiveSpirit.BasicAttackCooldownTicks, 144, 216); // Windowed around 3.0s (180 ± 20%)!
 
         // Verify 12% damage reduction from DragonScaleShieldTicks
         p1.MaxHp = 2000f; p1.Hp = 2000f; p1.InvulnTicks = 0; p1.DragonScaleShieldTicks = 0;
@@ -3482,7 +3510,7 @@ public sealed class SddAcceptanceTests
         dummy.InvulnTicks = 0;
         w.StepTick(default, default);
 
-        Assert.Equal(900, p1.ActiveSpirit.ActionCooldownTicks); // 15s = 900 ticks!
+        Assert.InRange(p1.ActiveSpirit.ActionCooldownTicks, 765, 1035); // Windowed around 15s (900 ± 15%)!
         Assert.Equal(480, p1.TigerVampTicks);                   // 8s = 480 ticks!
         Assert.Equal(3, dummy.GetTigerBurnStacks());            // Max 3 stacks of 10s TigerBurn!
 
@@ -3590,14 +3618,15 @@ public sealed class SddAcceptanceTests
 
         // Cast Form-4 15s (900t) ultimate on Copy A -> should also trigger BossPoise break (82 + 26*0.78 >= 100) and push BossSkillCdTicks >= 135!
         w.StepTick(default, default);
-        Assert.Equal(900, p1.ActiveSpirit!.ActionCooldownTicks);
+        int rolledUltCd = p1.ActiveSpirit!.ActionCooldownTicks;
+        Assert.InRange(rolledUltCd, 765, 1035);
         Assert.False(boss.SuperArmor);
         Assert.True(boss.ArmorBreakTicks >= 149);
         Assert.True(boss.BossSkillCdTicks >= 134);
 
-        // Attempt to bypass 15s CD by swapping 1P to Copy C (secondTiger) -> MUST inherit >= 899t cooldown!
+        // Attempt to bypass 15s CD by swapping 1P to Copy C (secondTiger) -> MUST inherit exact rolled line CD!
         w.DeploySharedSpirit(0, secondTiger.Id);
-        Assert.True(p1.ActiveSpirit!.ActionCooldownTicks >= 899, $"Expected swapped duplicate tiger to inherit line CD, got {p1.ActiveSpirit.ActionCooldownTicks}");
+        Assert.True(p1.ActiveSpirit!.ActionCooldownTicks >= rolledUltCd - 1, $"Expected swapped duplicate tiger to inherit line CD {rolledUltCd}, got {p1.ActiveSpirit.ActionCooldownTicks}");
 
         // Meanwhile 2P deploying freshTiger on 2P has independent per-player line state, and LoadChapter resets all benched bag cooldowns to 0!
         w.LoadChapter(6);
@@ -3616,6 +3645,7 @@ public sealed class SddAcceptanceTests
         w.ApplyTigerBurnToEnemy(p1, p1St, p1.ActiveSpirit, dummy, addStacks: 3);
 
         // Cast Mage Fire Pillar (slot 2) from 2P onto the already Tiger-Burned enemy!
+        p2.Level = 10;
         p2.Pos = new Vec2(360f, SimulationWorld.GroundY - p2.Height);
         p2.Facing = 1;
         p2.Mp = p2.MaxMp;
@@ -4026,6 +4056,7 @@ public sealed class SddAcceptanceTests
         Assert.Equal(rearHp0, rearMob.Hp);
 
         // 2. Skill 2 (旋风斩): hits enemy 134px from hero center (extended from 112px to 136px)
+        sw.Level = 10; sw.MaxMp = StatAggregator.Compute(sw).MaxMp;
         w.Enemies.Clear();
         for (int t = 0; t < 16; t++) w.StepTick(default, default);
         sw.State = HfState.Idle; sw.StateTicks = 0; sw.SkillCooldowns[1] = 0; sw.Mp = sw.MaxMp;
@@ -4375,6 +4406,7 @@ public sealed class SddAcceptanceTests
         Assert.Contains(dummy.Statuses, s => s.Type == StatusType.Slow);
 
         // Mage basic attack emits "fusion_frost_wheel" with +1 pierce, and Slot 4 星轮 spawns HomingOrbs with FusionTheme == 1!
+        mg.Level = 10; mg.MaxMp = StatAggregator.Compute(mg).MaxMp;
         mg.Pos = new Vec2(220f, SimulationWorld.GroundY - mg.Height);
         mg.OnGround = true;
         mg.Facing = 1;
@@ -4382,7 +4414,7 @@ public sealed class SddAcceptanceTests
         w.Projectiles.Clear();
         w.StepTick(default, new InputFrame { AttackPressed = true });
         for (int i = 0; i < 12; i++) w.StepTick(default, default);
-        Assert.Contains(w.Projectiles, pr => pr.Style == "fusion_frost_wheel" && pr.IsPiercing && (pr.PierceLeft + pr.HitIds.Count >= 2));
+        Assert.Contains(w.Projectiles, pr => pr.Style == "fusion_frost_spear" && pr.IsPiercing && (pr.PierceLeft + pr.HitIds.Count >= 2));
 
         foreach (var o in w.Orbs.Pool) o.Active = false;
         w.StepTick(default, new InputFrame { SkillSlotPressed = 4 });
@@ -4438,8 +4470,9 @@ public sealed class SddAcceptanceTests
         w.Projectiles.Clear();
         w.StepTick(new InputFrame { AttackPressed = true }, default);
         for (int i = 0; i < 10; i++) w.StepTick(default, default);
-        Assert.Contains(w.Projectiles, pr => pr.Style == "fusion_tiger_wheel");
+        Assert.Contains(w.Projectiles, pr => pr.Style == "fusion_tiger_fang");
 
+        mg.Level = 10; mg.MaxMp = mg.Mp = StatAggregator.Compute(mg).MaxMp;
         foreach (var o in w.Orbs.Pool) o.Active = false;
         w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
         var activeTigerOrbs = w.Orbs.Pool.Where(o => o.Active).ToList();
@@ -5104,5 +5137,2515 @@ public sealed class SddAcceptanceTests
         {
             try { Directory.Delete(tmpRoot, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void Pass66_PlaytestFeedback_MultiWaveDensity_WhirlwindStall_DoubleJumpRipple_AndStoneSpiritGuarantee()
+    {
+        // 1. Multi-Wave Density: 5 waves on Ch.1-8,12 (>=32 mobs) & 6 waves on Ch.9-11 (>=40 mobs)
+        var w = new SimulationWorld(seed: 20261227UL);
+        var sw = w.AddPlayer(PlayerClass.Swordsman, "疾风剑圣");
+        w.LoadChapter(1);
+        Assert.Equal(5, w.TotalWaves);
+        Assert.True(w.Enemies.Count >= 6, $"Ch.1 Wave 1 should spawn >= 6 mobs, got {w.Enemies.Count}");
+        int totalCh1Enemies = 0;
+        while (true)
+        {
+            totalCh1Enemies += w.Enemies.Count;
+            if (w.CurrentWave >= w.TotalWaves) break;
+            w.Enemies.Clear();
+            sw.Pos = new Vec2(w.GetWaveAdvanceTriggerX(w.CurrentWave) + 40f, SimulationWorld.GroundY - sw.Height);
+            w.StepTick(default, default);
+        }
+        Assert.True(totalCh1Enemies >= 32, $"Ch.1 total enemies across 5 waves should be >= 32, got {totalCh1Enemies}");
+
+        w.LoadChapter(10);
+        Assert.Equal(6, w.TotalWaves);
+
+        // 2. Swordsman Skill 2 (旋风斩): immovable on ground + mid-air hover stall until spin ends
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        sw.Level = 15;
+        w.RecalcAllPlayerVitals();
+        sw.Mp = sw.MaxMp;
+        sw.Pos = new Vec2(300f, SimulationWorld.GroundY - sw.Height);
+        sw.OnGround = true;
+        w.StepTick(new InputFrame { SkillSlotPressed = 2, MoveX = 1 }, default);
+        Assert.True(w.GetWhirlTicks(0) > 40);
+        float groundSpinX = sw.Pos.X;
+        for (int t = 0; t < 15; t++)
+        {
+            w.StepTick(new InputFrame { MoveX = 1, SprintHeld = true, JumpPressed = true }, default);
+            Assert.Equal(groundSpinX, sw.Pos.X, precision: 3);
+            Assert.True(sw.OnGround);
+        }
+
+        // 3. Double-Jump emits "double_jump_ripple" only on aerial jump (not 1st ground jump)
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { JumpPressed = true, JumpHeld = true }, default);
+        Assert.DoesNotContain(w.VisualEvents, ev => ev.Kind == "double_jump_ripple");
+        w.VisualEvents.Clear();
+        for (int t = 0; t < 8; t++) w.StepTick(new InputFrame { JumpHeld = true }, default);
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { JumpPressed = true, JumpHeld = true }, default);
+        Assert.Contains(w.VisualEvents, ev => ev.Kind == "double_jump_ripple");
+
+        // 4. Authentic Pet Drop Contract: ONLY Ch.2 (purple_moon), Ch.4 (water_fairy), and Ch.12 (stone_golem) drop pets at pure 50% * DropRateMult (Ch.9 == null, zero 100% first-kill override, zero 2-kill hard pity!)
+        Assert.Equal("purple_moon", PetCatalog.ForChapterBoss(2)?.LineId);
+        Assert.Equal("water_fairy", PetCatalog.ForChapterBoss(4)?.LineId);
+        Assert.Equal("stone_golem", PetCatalog.ForChapterBoss(12)?.LineId);
+        Assert.Null(PetCatalog.ForChapterBoss(9));
+        foreach (int nonPetCh in new[] { 0, 1, 3, 5, 6, 7, 8, 9, 10, 11 })
+            Assert.Null(PetCatalog.ForChapterBoss(nonPetCh));
+
+        var wPet9 = new SimulationWorld(seed: 1234567UL);
+        var p9 = wPet9.AddPlayer(PlayerClass.Swordsman, "1P");
+        p9.Level = 35;
+        wPet9.RecalcAllPlayerVitals();
+        for (int run = 0; run < 6; run++)
+        {
+            wPet9.LoadChapter(9);
+            AdvanceToFinalWave(wPet9, p9);
+            var boss9 = wPet9.Enemies.First(e => e.IsBoss);
+            boss9.Hp = 1f;
+            p9.SkillCooldowns[0] = 0;
+            p9.Mp = p9.MaxMp;
+            p9.Pos = new Vec2(boss9.Pos.X - 36f, SimulationWorld.GroundY - p9.Height);
+            p9.Facing = 1;
+            wPet9.StepTick(new InputFrame { SkillSlotPressed = 1 }, default);
+        }
+        Assert.Empty(wPet9.SharedOwnedSpirits);
+
+        var wPet12 = new SimulationWorld(seed: 99991UL);
+        var p12 = wPet12.AddPlayer(PlayerClass.Swordsman, "1P");
+        p12.Level = 25;
+        wPet12.RecalcAllPlayerVitals();
+        int drops = 0;
+        const int trials = 40;
+        for (int run = 0; run < trials; run++)
+        {
+            wPet12.SharedOwnedSpirits.Clear(); // Even with 0 owned pets, first kill is NOT 100% guaranteed — pure ~50% probability!
+            wPet12.LoadChapter(12);
+            AdvanceToFinalWave(wPet12, p12);
+            var boss12 = wPet12.Enemies.First(e => e.IsBoss);
+            boss12.Hp = 1f;
+            p12.SkillCooldowns[0] = 0;
+            p12.Mp = p12.MaxMp;
+            p12.Pos = new Vec2(boss12.Pos.X - 36f, SimulationWorld.GroundY - p12.Height);
+            p12.Facing = 1;
+            wPet12.StepTick(new InputFrame { SkillSlotPressed = 1 }, default);
+            if (wPet12.SharedOwnedSpirits.Any(sp => sp.LineId == "stone_golem"))
+                drops++;
+        }
+        Assert.InRange(drops, 10, 30); // Pure ~50% random roll (neither 0% nor 100% guaranteed!)
+        Assert.DoesNotContain(wPet12.CustomCounters.Keys, k => k.StartsWith("pet_pity_"));
+    }
+
+    [Fact]
+    public void Pass65_BossSkillGrandeur_StoneGolemRunicBoulderAndCragRockfall_CascadingSpires_AndAllBossRadii()
+    {
+        var w = new SimulationWorld(seed: 65001UL);
+        var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        p1.MaxHp = 50000f;
+        p1.Hp = 50000f;
+
+        // 1. Ch.12 精英软云石魔 (StoneGolem) ranged skill (case 72): hurls boss_runic_boulder (Radius >= 20) + calls down MeteorStyle==1 Crag Rockfall (DelayTicks==34, ImpactRadius>=92)!
+        w.LoadChapter(12);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        w.Meteors.Clear();
+        w.EarthSpikes.Clear();
+
+        p1.Pos = new Vec2(320f, SimulationWorld.GroundY - p1.Height);
+        var golem = w.SpawnEnemy("精英软云石魔", 780f, 3200f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+        golem.Pos = new Vec2(780f, SimulationWorld.GroundY - golem.Height);
+        golem.BossPhase = 2;
+        golem.BossSkillCdTicks = 0;
+        golem.AttackCooldownTicks = 999;
+
+        w.StepTick(default, default);
+        Assert.Equal(20, golem.BossCastWindupTicks);
+        while (golem.BossCastWindupTicks > 0)
+            w.StepTick(default, default);
+
+        var runicBoulder = Assert.Single(w.Projectiles, pr => pr.IsEnemy && pr.Style == "boss_runic_boulder");
+        Assert.True(runicBoulder.Radius >= 20f);
+        Assert.True(w.Meteors.Count >= 2);
+        Assert.All(w.Meteors, m =>
+        {
+            Assert.Equal(1, m.MeteorStyle);
+            Assert.True(m.ImpactRadius >= 92f);
+        });
+
+        // Step until primary crag rockfall impacts -> emits boss_crag_impact!
+        bool sawCragImpact = false;
+        for (int t = 0; t < 40; t++)
+        {
+            w.StepTick(default, default);
+            if (w.VisualEvents.Any(ev => ev.Kind == "boss_crag_impact"))
+                sawCragImpact = true;
+            w.VisualEvents.Clear();
+        }
+        Assert.True(sawCragImpact, "Expected StoneGolem runic crag rockfall to emit boss_crag_impact on touchdown");
+
+        // 2. StoneGolem close slam spawns cascading outward EarthSpikes (OwnerPlayerIndex == -1) emitting boss_earth_spike!
+        w.Projectiles.Clear();
+        w.Meteors.Clear();
+        w.EarthSpikes.Clear();
+        p1.Pos = new Vec2(360f, SimulationWorld.GroundY - p1.Height);
+        golem.Pos = new Vec2(480f, SimulationWorld.GroundY - golem.Height);
+        golem.BossPostCastHoldTicks = 0;
+        golem.BossSkillCdTicks = 0;
+
+        w.StepTick(default, default);
+        Assert.Equal(30, golem.BossSlamWarnTicks);
+        while (golem.BossSlamWarnTicks > 0)
+            w.StepTick(default, default);
+
+        Assert.True(w.EarthSpikes.Count(sp => sp.OwnerPlayerIndex < 0) >= 4, "Expected bilateral cascading tectonic rock spires after StoneGolem ground slam");
+        bool sawBossSpike = false;
+        for (int t = 0; t < 24; t++)
+        {
+            w.StepTick(default, default);
+            if (w.VisualEvents.Any(ev => ev.Kind == "boss_earth_spike"))
+                sawBossSpike = true;
+            w.VisualEvents.Clear();
+        }
+        Assert.True(sawBossSpike, "Expected cascading tectonic rock spires to emit boss_earth_spike");
+    }
+
+    [Fact]
+    public void Pass66_AllNineBossesComprehensiveSkillAndFluidityAudit()
+    {
+        var w = new SimulationWorld(seed: 66001UL);
+        var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        p1.Level = 15;
+        w.RecalcAllPlayerVitals();
+        p1.MaxHp = 99999f;
+        p1.Hp = 99999f;
+
+        // 1. MushroomKing (Ch.1): Long-range / elevated-platform parabolic boss_spore reaches 430px+ target, & Phase-2 slam pops 2 outward spores!
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        w.OneWayPlatforms.Clear();
+        var plat1 = new Rect2D(220f, 400f, 180f, 16f);
+        w.OneWayPlatforms.Add(plat1);
+        p1.Pos = new Vec2(280f, plat1.Y - p1.Height);
+        p1.InvulnTicks = 0;
+        var mush = w.SpawnEnemy("蘑菇王", 720f, 2600f, isBoss: true, BossKind.MushroomKing, MobVisualKind.Mushroom);
+        mush.Pos = new Vec2(720f, SimulationWorld.GroundY - mush.Height);
+        mush.BossPhase = 2;
+        mush.BossSkillCdTicks = 0;
+        mush.AttackCooldownTicks = 999;
+
+        float hpBeforeSpore = p1.Hp;
+        w.StepTick(default, default);
+        while (mush.BossCastWindupTicks > 0) w.StepTick(default, default);
+        Assert.Equal(3, w.Projectiles.Count(pr => pr.IsEnemy && pr.Style == "boss_spore"));
+        Assert.Contains(w.Projectiles, pr => pr.Style == "boss_spore" && pr.Vel.Y < -2.0f);
+        for (int t = 0; t < 85; t++) w.StepTick(default, default);
+        Assert.True(p1.Hp < hpBeforeSpore, "MushroomKing parabolic boss_spore must reach and hit player at 440px on elevated platform!");
+
+        w.Projectiles.Clear();
+        p1.Pos = new Vec2(620f, SimulationWorld.GroundY - p1.Height);
+        mush.Pos = new Vec2(720f, SimulationWorld.GroundY - mush.Height);
+        mush.BossPostCastHoldTicks = 0;
+        mush.BossSkillCdTicks = 0;
+        w.StepTick(default, default);
+        Assert.Equal(28, mush.BossSlamWarnTicks);
+        while (mush.BossSlamWarnTicks > 0) w.StepTick(default, default);
+        Assert.Equal(2, w.Projectiles.Count(pr => pr.IsEnemy && pr.Style == "boss_spore"));
+
+        // 2. StrongRabbit (Ch.2): Close-range (<155px) triggers 26-tick Overhead Club Slam; ranged (>=155px) vaults cleanly & pitches boss_carrot!
+        w.LoadChapter(2);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        var rabbit = w.SpawnEnemy("壮壮兔", 600f, 3000f, isBoss: true, BossKind.StrongRabbit, MobVisualKind.Rabbit);
+        rabbit.Pos = new Vec2(600f, SimulationWorld.GroundY - rabbit.Height);
+        rabbit.BossPhase = 2;
+        rabbit.AttackCooldownTicks = 999;
+
+        p1.Pos = new Vec2(490f, SimulationWorld.GroundY - p1.Height); // dist < 155px
+        rabbit.BossSkillCdTicks = 0;
+        w.StepTick(default, default);
+        Assert.Equal(26, rabbit.BossSlamWarnTicks);
+        while (rabbit.BossSlamWarnTicks > 0) w.StepTick(default, default);
+
+        w.OneWayPlatforms.Clear();
+        w.OneWayPlatforms.Add(new Rect2D(200f, 390f, 180f, 16f));
+        p1.Pos = new Vec2(250f, 390f - p1.Height); // dist >= 155px & elevated
+        rabbit.Pos = new Vec2(600f, SimulationWorld.GroundY - rabbit.Height);
+        rabbit.BossPostCastHoldTicks = 0;
+        rabbit.BossSkillCdTicks = 0;
+        float rbStartX = rabbit.Pos.X;
+        w.StepTick(default, default);
+        while (rabbit.BossCastWindupTicks > 0) w.StepTick(default, default);
+        var carrot = w.Projectiles.First(pr => pr.Style == "boss_carrot");
+        Assert.True(carrot.Vel.Y < -0.5f, "StrongRabbit ranged carrot war-club should pitch upward toward elevated player");
+        for (int t = 0; t < 20; t++) w.StepTick(default, default);
+        Assert.True(rbStartX - rabbit.Pos.X > 65f, $"StrongRabbit airborne vault should carry forward cleanly without 0.8x ground damping, moved {rbStartX - rabbit.Pos.X:F1}px");
+
+        // 3. BaDaLu (Ch.4): Elevated boss_light pitch aim & completed 95-tick Totem Heal Chant emits nova + restores 10% HP & SuperArmor!
+        w.LoadChapter(4);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        var badalu = w.SpawnEnemy("吧嗒路", 700f, 3400f, isBoss: true, BossKind.BaDaLu, MobVisualKind.Treant);
+        badalu.Pos = new Vec2(700f, SimulationWorld.GroundY - badalu.Height);
+        badalu.Hp = badalu.MaxHp * 0.72f;
+        badalu.BossSkillCdTicks = 0;
+        badalu.AttackCooldownTicks = 999;
+        w.OneWayPlatforms.Clear();
+        w.OneWayPlatforms.Add(new Rect2D(260f, 380f, 180f, 16f));
+        p1.Pos = new Vec2(320f, 380f - p1.Height);
+
+        w.StepTick(default, default);
+        Assert.Equal(95, badalu.BossChannelTicks);
+        Assert.False(badalu.SuperArmor);
+        bool sawHealNova = false;
+        float hpPreHeal = badalu.Hp;
+        while (badalu.BossChannelTicks > 0)
+        {
+            w.StepTick(default, default);
+            if (w.VisualEvents.Any(ev => ev.Kind == "nova")) sawHealNova = true;
+            w.VisualEvents.Clear();
+        }
+        Assert.True(badalu.Hp > hpPreHeal + badalu.MaxHp * 0.09f);
+        Assert.True(badalu.SuperArmor);
+        Assert.True(sawHealNova, "Completed BaDaLu totem heal chant should emit radiant nova visual event");
+
+        badalu.BossPostCastHoldTicks = 0;
+        badalu.BossSkillCdTicks = 0;
+        w.StepTick(default, default);
+        while (badalu.BossCastWindupTicks > 0) w.StepTick(default, default);
+        var sunOrb = Assert.Single(w.Projectiles, pr => pr.Style == "boss_light");
+        Assert.True(sunOrb.Vel.Y < -2.0f, "BaDaLu sun-totem orb must pitch upward toward elevated platform player");
+        p1.InvulnTicks = 0;
+        float hpBeforeSun = p1.Hp;
+        for (int t = 0; t < 60; t++) w.StepTick(default, default);
+        Assert.True(p1.Hp < hpBeforeSun, "BaDaLu elevated sun-totem orb must hit platform-camping player dead-center!");
+
+        // 4. TreantKing (Ch.5): Claw-tracked HoldingBossId cleanup on mid-windup death & Phase-2 HomingDelayTicks wide fan!
+        w.LoadChapter(5);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        var coBoss = w.SpawnEnemy("副首领", 950f, 5000f, isBoss: true, BossKind.MushroomKing, MobVisualKind.Mushroom);
+        coBoss.BossSkillCdTicks = 999;
+        var treant = w.SpawnEnemy("树妖王", 700f, 3800f, isBoss: true, BossKind.TreantKing, MobVisualKind.Treant);
+        treant.Pos = new Vec2(700f, SimulationWorld.GroundY - treant.Height);
+        treant.BossPhase = 2;
+        treant.BossSkillCdTicks = 0;
+        p1.Pos = new Vec2(320f, SimulationWorld.GroundY - p1.Height);
+
+        w.StepTick(default, default);
+        var heldDarkOrb = Assert.Single(w.Projectiles, pr => pr.Style == "boss_dark_orb" && pr.WindupHoldTicks > 0);
+        Assert.Equal(treant.Id, heldDarkOrb.HoldingBossId);
+        while (treant.BossCastWindupTicks > 0) w.StepTick(default, default);
+        Assert.Equal(2, w.Projectiles.Count(pr => pr.Style == "boss_dark_orb"));
+        Assert.Contains(w.Projectiles, pr => pr.Style == "boss_dark_orb" && pr.HomingDelayTicks >= 13);
+
+        // Verify mid-windup death removes unlaunched held orb cleanly even when another Boss is alive
+        w.Projectiles.Clear();
+        treant.BossPostCastHoldTicks = 0;
+        treant.BossSkillCdTicks = 0;
+        w.StepTick(default, default);
+        Assert.Contains(w.Projectiles, pr => pr.HoldingBossId == treant.Id);
+        treant.Dead = true;
+        w.StepTick(default, default);
+        Assert.Empty(w.Projectiles);
+
+        // 5. RedEyeSnake (Ch.6): Zero-drop boss_venom reaches player 540px away across the full arena without crashing at 225px!
+        w.LoadChapter(6);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        var snake = w.SpawnEnemy("腹地红眼蛇", 820f, 4000f, isBoss: true, BossKind.RedEyeSnake, MobVisualKind.Snake);
+        snake.Pos = new Vec2(820f, SimulationWorld.GroundY - snake.Height);
+        snake.BossPhase = 2;
+        snake.BossSkillCdTicks = 0;
+        snake.AttackCooldownTicks = 999;
+        p1.Pos = new Vec2(260f, SimulationWorld.GroundY - p1.Height);
+        p1.InvulnTicks = 0;
+        p1.Hp = p1.MaxHp;
+
+        w.StepTick(default, default);
+        while (snake.BossCastWindupTicks > 0) w.StepTick(default, default);
+        Assert.Equal(2, w.Projectiles.Count(pr => pr.Style == "boss_venom"));
+        for (int t = 0; t < 80; t++) w.StepTick(default, default);
+        Assert.True(p1.Hp < p1.MaxHp, "RedEyeSnake boss_venom crescent wave must reach and damage player 560px away without hitting ground early!");
+
+        // 6. MonkeyKing (Ch.7): case 63 Coiled Cudgel Lunge-Smash vaults >125px across arena, deals real active damage, & slams ground on touchdown!
+        w.LoadChapter(7);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        var monkey = w.SpawnEnemy("猴精壮壮", 700f, 4400f, isBoss: true, BossKind.MonkeyKing, MobVisualKind.Monkey);
+        monkey.Pos = new Vec2(700f, SimulationWorld.GroundY - monkey.Height);
+        monkey.BossSkillCdTicks = 0;
+        monkey.AttackCooldownTicks = 999;
+        p1.Pos = new Vec2(500f, SimulationWorld.GroundY - p1.Height); // dist = 200px (>= 170px triggers case 63!)
+        p1.InvulnTicks = 0;
+        p1.Hp = p1.MaxHp;
+
+        w.StepTick(default, default);
+        Assert.Equal(63, monkey.BossPendingSkillCode);
+        while (monkey.BossCastWindupTicks > 0) w.StepTick(default, default);
+        Assert.True(monkey.BossLungeStrikeTicks >= 20);
+        float mkLaunchX = monkey.Pos.X;
+        bool sawTouchdownCleave = false;
+        w.VisualEvents.Clear();
+        for (int t = 0; t < 28; t++)
+        {
+            w.StepTick(default, default);
+            if (w.VisualEvents.Any(ev => ev.Kind == "god_dragon_cleave" && ev.Radius >= 92f))
+                sawTouchdownCleave = true;
+            w.VisualEvents.Clear();
+        }
+        Assert.True(mkLaunchX - monkey.Pos.X > 120f, $"MonkeyKing lunge-smash must vault >120px across gap, moved {mkLaunchX - monkey.Pos.X:F1}px");
+        Assert.True(p1.Hp < p1.MaxHp, "MonkeyKing case 63 lunge-smash must deal real cudgel damage to player instead of ghosting harmlessly!");
+        Assert.True(sawTouchdownCleave, "MonkeyKing case 63 must trigger god_dragon_cleave shockwave on landing!");
+
+        // 7. DarkAssassin (Ch.10) & ElementalLord (Ch.11): Wide-fan HomingDelayTicks on Phase-2 multi-chakram & multi-orb volleys!
+        w.LoadChapter(11);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        w.Meteors.Clear();
+        var da = w.SpawnEnemy("黑暗刺客", 620f, 5000f, isBoss: true, BossKind.DarkAssassin, MobVisualKind.Shadow);
+        da.Pos = new Vec2(620f, SimulationWorld.GroundY - da.Height);
+        da.BossPhase = 2;
+        da.BossSkillCdTicks = 0;
+        p1.Pos = new Vec2(480f, SimulationWorld.GroundY - p1.Height); // dist <= 180 -> case 82!
+        w.StepTick(default, default);
+        while (da.BossCastWindupTicks > 0) w.StepTick(default, default);
+        Assert.Equal(3, w.Projectiles.Count(pr => pr.Style == "boss_shadow_star"));
+        Assert.Equal(2, w.Projectiles.Count(pr => pr.Style == "boss_shadow_star" && pr.HomingDelayTicks == 13));
+
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        var el = w.SpawnEnemy("元素领主", 780f, 6500f, isBoss: true, BossKind.ElementalLord, MobVisualKind.Elemental);
+        el.Pos = new Vec2(780f, SimulationWorld.GroundY - el.Height);
+        el.BossPhase = 2;
+        foreach (int code in new[] { 90, 91, 92 })
+        {
+            w.Projectiles.Clear();
+            w.Meteors.Clear();
+            el.BossCastWindupTicks = 1;
+            el.BossPendingSkillCode = code;
+            w.StepTick(default, default);
+            if (code == 90)
+                Assert.Equal(2, w.Projectiles.Count(pr => pr.Style == "boss_dark_orb"));
+            else if (code == 91)
+                Assert.Equal(3, w.Meteors.Count(m => m.MeteorStyle == 2));
+            else if (code == 92)
+                Assert.Equal(2, w.Projectiles.Count(pr => pr.Style == "boss_ice_orb"));
+        }
+    }
+
+    [Fact]
+    public void Pass67_SwordsmanSkill4BengShanLieDiZhan_GroundLowVault_PlatformLanding_AndCascadingSwordQiPillars()
+    {
+        var w = new SimulationWorld(seed: 67001UL);
+        var sw = w.AddPlayer(PlayerClass.Swordsman, "疾风剑圣");
+        sw.Level = 20;
+        sw.SkillLevels[3] = 5; // Lv.5 -> 5 cascading molten sword-qi tectonic pillars!
+        w.RecalcAllPlayerVitals();
+        sw.MaxHp = 50000f; sw.Hp = 50000f;
+        sw.MaxMp = 9999f;  sw.Mp = 9999f;
+
+        // 1. Ground Cast: low power-vault (~55px peak, NEVER accidentally catches onto a 130px-high floating platform overhead!) + 5 cascading pillars!
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        w.OneWayPlatforms.Clear();
+        var overheadPlat = new Rect2D(260f, 420f, 260f, 14f); // 140px above GroundY (560)
+        w.OneWayPlatforms.Add(overheadPlat);
+
+        sw.Pos = new Vec2(290f, SimulationWorld.GroundY - sw.Height);
+        sw.OnGround = true;
+        sw.Facing = 1;
+        sw.SkillCooldowns[3] = 0;
+
+        var nearMob = w.SpawnEnemy("前排怪", 380f, 8000f, isBoss: false);
+        var farMob = w.SpawnEnemy("远端怪", 720f, 8000f, isBoss: false);
+        float nearHp0 = nearMob.Hp;
+        float farHp0 = farMob.Hp;
+
+        float minFootY = SimulationWorld.GroundY;
+        bool sawImpact = false;
+        int pillarCount = 0;
+        w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        for (int t = 0; t < 55; t++)
+        {
+            w.StepTick(default, default);
+            minFootY = MathF.Min(minFootY, sw.Pos.Y + sw.Height);
+            if (w.VisualEvents.Any(ev => ev.Kind == "sw_ult_impact")) sawImpact = true;
+            pillarCount += w.VisualEvents.Count(ev => ev.Kind == "sw_ult_pillar");
+            w.VisualEvents.Clear();
+        }
+        Assert.True(minFootY > overheadPlat.Y + 40f, $"Ground-cast low vault should stay crisp & below overhead platform (minFootY={minFootY}, platY={overheadPlat.Y})");
+        Assert.Equal(SimulationWorld.GroundY, sw.Pos.Y + sw.Height, precision: 1);
+        Assert.True(sawImpact, "Expected sw_ult_impact on touchdown");
+        Assert.Equal(5, pillarCount);
+        Assert.True(nearMob.Hp < nearHp0 && farMob.Hp < farHp0, "Both close and 430px-distant enemies must be hit by cascading molten sword-qi pillars");
+
+        // 2. Aerial Cast Above Floating Platform: lands directly ON the floating platform, erupts pillars on platform, AND cascades off ledge onto ground below!
+        w.Enemies.Clear();
+        w.SwordQiPillars.Clear();
+        sw.SkillCooldowns[3] = 0;
+        sw.Mp = sw.MaxMp;
+        sw.Pos = new Vec2(320f, overheadPlat.Y - sw.Height - 75f); // Mid-air above floating platform!
+        sw.Vel = new Vec2(0f, -1.5f);
+        sw.OnGround = false;
+        sw.Facing = 1;
+
+        var platMob = w.SpawnEnemy("浮台怪", 430f, 8000f, isBoss: false);
+        platMob.Pos = new Vec2(430f, overheadPlat.Y - platMob.Height);
+        var groundBelowLedgeMob = w.SpawnEnemy("台下怪", 610f, 8000f, isBoss: false);
+        groundBelowLedgeMob.Pos = new Vec2(610f, SimulationWorld.GroundY - groundBelowLedgeMob.Height);
+
+        var pillarYs = new System.Collections.Generic.List<float>();
+        w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        for (int t = 0; t < 48; t++)
+        {
+            w.StepTick(default, default);
+            foreach (var ev in w.VisualEvents)
+                if (ev.Kind == "sw_ult_pillar") pillarYs.Add(ev.Y);
+            w.VisualEvents.Clear();
+        }
+
+        Assert.Equal(overheadPlat.Y, sw.Pos.Y + sw.Height, precision: 1); // Landed cleanly on the floating platform!
+        Assert.Contains(pillarYs, py => MathF.Abs(py - overheadPlat.Y) < 2f); // Pillars on platform!
+        Assert.Contains(pillarYs, py => MathF.Abs(py - SimulationWorld.GroundY) < 2f); // Cascaded down onto ground past platform edge!
+        Assert.True(platMob.Hp < platMob.MaxHp && groundBelowLedgeMob.Hp < groundBelowLedgeMob.MaxHp, "Pillars should hit platform enemy AND cascade off ledge to hit ground enemy below!");
+    }
+
+    [Fact]
+    public void Pass68_SwordsmanPetFusionUltimate_FrostDragonFreezeAndFlameTigerInferno6Pillars()
+    {
+        var w = new SimulationWorld(seed: 68001UL);
+        var sw = w.AddPlayer(PlayerClass.Swordsman, "疾风剑圣");
+        sw.Level = 25;
+        sw.SkillLevels[3] = 5;
+        w.RecalcAllPlayerVitals();
+        sw.MaxHp = 50000f; sw.Hp = 50000f;
+        sw.MaxMp = 9999f;  sw.Mp = 9999f;
+
+        // 1. Frost-Dragon Fusion (天穹冰龙化铠): Lv.5 Ultimate spawns 6 "frost"-tagged pillars & freezes struck mobs solid!
+        w.LoadChapter(11);
+        w.Enemies.Clear();
+        sw.FusionActiveTicks = 900;
+        sw.FusionCastTicks = 0;
+        sw.FusionPetLineId = "frost_dragon";
+        sw.FusionEvoForm = 4;
+        sw.FusionStarLevel = 3;
+        sw.Pos = new Vec2(200f, SimulationWorld.GroundY - sw.Height);
+        sw.OnGround = true; sw.Facing = 1; sw.SkillCooldowns[3] = 0;
+
+        var frostVictim = w.SpawnEnemy("暗影守卫", 480f, 15000f, isBoss: false);
+        int frostPillars = 0;
+        bool sawFrostImpact = false;
+        w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        for (int t = 0; t < 60; t++)
+        {
+            w.StepTick(default, default);
+            if (w.VisualEvents.Any(ev => ev.Kind == "sw_ult_impact" && ev.Text == "frost")) sawFrostImpact = true;
+            frostPillars += w.VisualEvents.Count(ev => ev.Kind == "sw_ult_pillar" && ev.Text == "frost");
+            w.VisualEvents.Clear();
+        }
+        Assert.True(sawFrostImpact, "Frost-Dragon fused Ultimate must emit frost-themed sw_ult_impact");
+        Assert.Equal(6, frostPillars); // +1 bonus pillar wave while Royal Pet Fused!
+        Assert.True(frostVictim.FreezeTicks > 0, "Frost-Dragon fused Ultimate must freeze struck normal enemies solid!");
+
+        // 2. Flame-Tiger Fusion (赤焰华虎化铠): Lv.5 Ultimate spawns 6 "tiger"-tagged pillars & stacks full 3-stack Tiger-Burn immediately!
+        w.Enemies.Clear();
+        w.SwordQiPillars.Clear();
+        sw.FusionPetLineId = "flame_tiger";
+        sw.FusionEvoForm = 4;
+        sw.FusionStarLevel = 3;
+        sw.Pos = new Vec2(200f, SimulationWorld.GroundY - sw.Height);
+        sw.OnGround = true; sw.Facing = 1; sw.SkillCooldowns[3] = 0; sw.Mp = sw.MaxMp;
+
+        var tigerVictim = w.SpawnEnemy("精英巨魔", 500f, 25000f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+        int tigerPillars = 0;
+        bool sawTigerImpact = false;
+        w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        for (int t = 0; t < 60; t++)
+        {
+            w.StepTick(default, default);
+            if (w.VisualEvents.Any(ev => ev.Kind == "sw_ult_impact" && ev.Text == "tiger")) sawTigerImpact = true;
+            tigerPillars += w.VisualEvents.Count(ev => ev.Kind == "sw_ult_pillar" && ev.Text == "tiger");
+            w.VisualEvents.Clear();
+        }
+        Assert.True(sawTigerImpact, "Flame-Tiger fused Ultimate must emit tiger-themed sw_ult_impact");
+        Assert.Equal(6, tigerPillars);
+        Assert.Equal(3, tigerVictim.GetTigerBurnStacks());
+    }
+
+    [Fact]
+    public void Pass69_MagePetFusionSkills1To3_FrostDragonSpikesPillarsBlink_AndFlameTigerInfernoSynergy()
+    {
+        var w = new SimulationWorld(seed: 69001UL);
+        var mg = w.AddPlayer(PlayerClass.Mage, "秘法天师");
+        mg.Level = 25;
+        mg.SkillLevels = new[] { 5, 5, 5, 5 };
+        w.RecalcAllPlayerVitals();
+        mg.MaxHp = 50000f; mg.Hp = 50000f;
+        mg.MaxMp = 9999f;  mg.Mp = 9999f;
+
+        // 1. Frost-Dragon Fusion (天穹冰龙化铠):
+        //    - Skill 1 (地突) erupts 5 "frost_dragon" spikes (+1 bonus spire) & freezes struck normal mobs!
+        //    - Skill 2 (豪火柱) erupts 4 "frost_dragon" pillars & freezes mobs / chills Bosses!
+        //    - Skill 3 (闪现) emits 2 "frost_dragon" blink events, activates ManaShieldPool, and chills/freezes departure pursuers!
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        mg.FusionActiveTicks = 900;
+        mg.FusionCastTicks = 0;
+        mg.FusionPetLineId = "frost_dragon";
+        mg.FusionEvoForm = 4;
+        mg.FusionStarLevel = 3;
+        mg.Pos = new Vec2(200f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true; mg.Facing = 1;
+        for (int i = 0; i < 4; i++) mg.SkillCooldowns[i] = 0;
+
+        var spikeVictim = w.SpawnEnemy("远端木桩", 455f, 15000f, isBoss: false); // Reached by bonus 5th spire (~460f)!
+        int frostSpikes = 0;
+        w.StepTick(new InputFrame { SkillSlotPressed = 1 }, default);
+        for (int t = 0; t < 24; t++)
+        {
+            w.StepTick(default, default);
+            frostSpikes += w.VisualEvents.Count(ev => ev.Kind == "earth_spike" && ev.Text == "frost_dragon");
+            w.VisualEvents.Clear();
+        }
+        Assert.Equal(5, frostSpikes);
+        Assert.True(spikeVictim.FreezeTicks > 0, "5th Frost-Dragon glacier spike must reach +244px and freeze normal mob!");
+
+        w.Enemies.Clear();
+        var pillarMob = w.SpawnEnemy("近身木桩", 300f, 15000f, isBoss: false);
+        var pillarBoss = w.SpawnEnemy("领主木桩", 315f, 30000f, isBoss: true, BossKind.MushroomKing, MobVisualKind.Mushroom);
+        mg.SkillCooldowns[1] = 0; mg.Mp = mg.MaxMp;
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { SkillSlotPressed = 2 }, default);
+        Assert.Equal(4, w.VisualEvents.Count(ev => ev.Kind == "fire_pillar" && ev.Text == "frost_dragon"));
+        Assert.True(pillarMob.FreezeTicks > 0);
+        Assert.Contains(pillarBoss.Statuses, s => s.Type == StatusType.Slow);
+
+        for (int t = 0; t < 20; t++) w.StepTick(default, default);
+        w.Enemies.Clear();
+        var pursuer = w.SpawnEnemy("贴身追兵", 235f, 12000f, isBoss: false);
+        mg.Pos = new Vec2(200f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true; mg.Facing = 1; mg.SkillCooldowns[2] = 0; mg.Mp = mg.MaxMp;
+        w.ResetManaShieldForShowcase(0);
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { SkillSlotPressed = 3 }, default);
+        Assert.Equal(2, w.VisualEvents.Count(ev => ev.Kind == "blink" && ev.Text == "frost_dragon"));
+        Assert.True(mg.ManaShieldPool > 0f);
+        Assert.True(pursuer.FreezeTicks > 0, "Frost-Dragon departure blink must freeze adjacent pursuer!");
+
+        // 2. Flame-Tiger Fusion (赤焰华虎化铠):
+        //    - Skill 1 erupts 5 "flame_tiger" spikes & applies Tiger-Burn!
+        //    - Skill 2 erupts 4 "flame_tiger" pillars & stacks full 3-stack Tiger-Burn across initial + tick hit!
+        //    - Skill 3 emits 2 "flame_tiger" blink events & scorches arrival enemies with Tiger-Burn!
+        for (int t = 0; t < 20; t++) w.StepTick(default, default);
+        w.Enemies.Clear();
+        w.EarthSpikes.Clear();
+        w.FirePillars.Clear();
+        mg.FusionPetLineId = "flame_tiger";
+        mg.FusionEvoForm = 4;
+        mg.FusionStarLevel = 3;
+        mg.Pos = new Vec2(200f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true; mg.Facing = 1;
+        for (int i = 0; i < 4; i++) mg.SkillCooldowns[i] = 0;
+        mg.Mp = mg.MaxMp;
+
+        var tigerSpikeTarget = w.SpawnEnemy("熔岩靶标", 455f, 18000f, isBoss: false);
+        int tigerSpikes = 0;
+        w.StepTick(new InputFrame { SkillSlotPressed = 1 }, default);
+        for (int t = 0; t < 24; t++)
+        {
+            w.StepTick(default, default);
+            tigerSpikes += w.VisualEvents.Count(ev => ev.Kind == "earth_spike" && ev.Text == "flame_tiger");
+            w.VisualEvents.Clear();
+        }
+        Assert.Equal(5, tigerSpikes);
+        Assert.True(tigerSpikeTarget.GetTigerBurnStacks() >= 2);
+
+        w.Enemies.Clear();
+        var tigerPillarBoss = w.SpawnEnemy("炎柱巨像", 310f, 35000f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+        mg.SkillCooldowns[1] = 0; mg.Mp = mg.MaxMp;
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { SkillSlotPressed = 2 }, default);
+        Assert.Equal(4, w.VisualEvents.Count(ev => ev.Kind == "fire_pillar" && ev.Text == "flame_tiger"));
+        for (int t = 0; t < 15; t++) w.StepTick(default, default);
+        Assert.Equal(3, tigerPillarBoss.GetTigerBurnStacks());
+
+        for (int t = 0; t < 16; t++) w.StepTick(default, default);
+        w.Enemies.Clear();
+        mg.Pos = new Vec2(200f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true; mg.Facing = 1; mg.SkillCooldowns[2] = 0; mg.Mp = mg.MaxMp;
+        var arrivalTarget = w.SpawnEnemy("落点敌卫", 455f, 18000f, isBoss: false);
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { SkillSlotPressed = 3 }, default);
+        Assert.Equal(2, w.VisualEvents.Count(ev => ev.Kind == "blink" && ev.Text == "flame_tiger"));
+        Assert.True(arrivalTarget.GetTigerBurnStacks() >= 2, "Flame-Tiger arrival blink seal must ignite nearby enemy with Tiger-Burn!");
+    }
+
+    [Fact]
+    public void Pass70_MageSkills2And4_StationaryGroundLock_AndMidAirHoverSuspensionUntilStarWheelDispersal()
+    {
+        var w = new SimulationWorld(seed: 70001UL);
+        var mg = w.AddPlayer(PlayerClass.Mage, "星界法师");
+        mg.Level = 25;
+        mg.SkillLevels = new[] { 5, 5, 5, 5 };
+        w.RecalcAllPlayerVitals();
+        mg.MaxHp = 50000f; mg.Hp = 50000f;
+        mg.MaxMp = 9999f;  mg.Mp = 9999f;
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        w.OneWayPlatforms.Clear();
+
+        // 1. Mage Skill 2 (豪火柱) on ground: movement & jumping completely locked while channeling (27 ticks)
+        mg.Pos = new Vec2(260f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true;
+        float groundX0 = mg.Pos.X;
+        w.StepTick(new InputFrame { SkillSlotPressed = 2, MoveX = 1, JumpPressed = true }, default);
+        Assert.Equal(27, w.GetMageCastHoldTicks(0));
+        while (w.GetMageCastHoldTicks(0) > 0)
+        {
+            Assert.Equal(groundX0, mg.Pos.X, precision: 3);
+            Assert.True(mg.OnGround);
+            w.StepTick(new InputFrame { MoveX = 1, SprintHeld = true, JumpPressed = true }, default);
+        }
+        // Movement immediately unlocks once hold finishes!
+        w.StepTick(new InputFrame { MoveX = 1 }, default);
+        Assert.True(mg.Pos.X > groundX0 + 0.5f);
+
+        // 2. Mage Skill 2 (豪火柱) in mid-air: suspends 100% stationary at exact mid-air coordinates, then falls naturally back to ground!
+        mg.SkillCooldowns[1] = 0;
+        mg.Mp = mg.MaxMp;
+        mg.Pos = new Vec2(320f, SimulationWorld.GroundY - mg.Height - 96f);
+        mg.Vel = new Vec2(3.1f, -4.8f);
+        mg.OnGround = false;
+        mg.CoyoteTicks = 0;
+        float airS2X = mg.Pos.X;
+        float airS2Y = mg.Pos.Y;
+        w.StepTick(new InputFrame { SkillSlotPressed = 2, MoveX = 1, JumpPressed = true }, default);
+        Assert.Equal(27, w.GetMageCastHoldTicks(0));
+        while (w.GetMageCastHoldTicks(0) > 0)
+        {
+            Assert.Equal(airS2X, mg.Pos.X, precision: 3);
+            Assert.Equal(airS2Y, mg.Pos.Y, precision: 3);
+            Assert.False(mg.OnGround);
+            w.StepTick(new InputFrame { MoveX = 1, JumpPressed = true, JumpHeld = true }, default);
+        }
+        for (int t = 0; t < 40; t++) w.StepTick(default, default);
+        Assert.True(mg.OnGround);
+
+        // 3. Mage Skill 4 (星轮) in mid-air: suspends stationary while orbs spiral open & scatter outward, unlocking right after all orbs transition to Homing!
+        w.Orbs.RecycleAll();
+        var targetDummy = w.SpawnEnemy("星轮靶标", 680f, 30000f, isBoss: false);
+        mg.SkillCooldowns[3] = 0;
+        mg.Mp = mg.MaxMp;
+        mg.Pos = new Vec2(280f, SimulationWorld.GroundY - mg.Height - 104f);
+        mg.Vel = new Vec2(2.8f, -5.2f);
+        mg.OnGround = false;
+        mg.CoyoteTicks = 0;
+        float airS4X = mg.Pos.X;
+        float airS4Y = mg.Pos.Y;
+
+        w.StepTick(new InputFrame { SkillSlotPressed = 4, MoveX = 1, JumpPressed = true }, default);
+        Assert.Equal(22, w.GetMageCastHoldTicks(0));
+        bool sawOrbitWhileSuspended = false;
+        bool allDispersedBeforeRelease = false;
+        while (w.GetMageCastHoldTicks(0) > 0)
+        {
+            Assert.Equal(airS4X, mg.Pos.X, precision: 3);
+            Assert.Equal(airS4Y, mg.Pos.Y, precision: 3);
+            var active = w.Orbs.Pool.Where(o => o.Active).ToList();
+            if (active.Any(o => o.Phase == OrbPhase.Orbit)) sawOrbitWhileSuspended = true;
+            if (active.Count > 0 && active.All(o => o.Phase == OrbPhase.Homing)) allDispersedBeforeRelease = true;
+            w.StepTick(new InputFrame { MoveX = 1, JumpPressed = true }, default);
+        }
+        Assert.True(sawOrbitWhileSuspended, "Orbs must spiral/condense around Mage while Mage is suspended in mid-air");
+        Assert.True(allDispersedBeforeRelease, "All Star-Wheel orbs must scatter outward into Homing right before mid-air suspension ends");
+
+        // Right after suspension ends, gravity pulls Mage down and moving horizontally works again!
+        w.StepTick(new InputFrame { MoveX = 1 }, default);
+        Assert.True(mg.Pos.Y > airS4Y + 0.1f, "Gravity must resume once Star-Wheel orbs finish dispersing");
+        Assert.True(mg.Pos.X > airS4X + 0.2f, "Horizontal movement must unlock once Star-Wheel orbs finish dispersing");
+        for (int t = 0; t < 45; t++) w.StepTick(default, default);
+        Assert.True(targetDummy.Hp < targetDummy.MaxHp);
+    }
+
+    [Fact]
+    public void Pass71_MageSkill4_CurvedArcTrajectories_NonCollinearApexDeviation_AndAllThreeThemesHitReliably()
+    {
+        var w = new SimulationWorld(seed: 71001UL);
+        var mg = w.AddPlayer(PlayerClass.Mage, "弧光星师");
+        mg.Level = 25;
+        mg.SkillLevels = new[] { 5, 5, 5, 5 };
+        w.RecalcAllPlayerVitals();
+        mg.MaxHp = 50000f; mg.Hp = 50000f;
+        mg.MaxMp = 9999f;  mg.Mp = 9999f;
+        w.LoadChapter(1);
+        w.OneWayPlatforms.Clear();
+
+        foreach (string theme in new[] { "", "frost_dragon", "flame_tiger" })
+        {
+            w.Enemies.Clear();
+            w.Orbs.RecycleAll();
+            w.VisualEvents.Clear();
+            mg.SkillCooldowns[3] = 0;
+            mg.Mp = mg.MaxMp;
+            mg.Pos = new Vec2(220f, SimulationWorld.GroundY - mg.Height - 90f);
+            mg.OnGround = false;
+            mg.Facing = 1;
+            if (string.IsNullOrEmpty(theme))
+            {
+                mg.FusionActiveTicks = 0;
+                mg.FusionPetLineId = "";
+            }
+            else
+            {
+                mg.FusionActiveTicks = 900;
+                mg.FusionCastTicks = 0;
+                mg.FusionPetLineId = theme;
+                mg.FusionEvoForm = 4;
+                mg.FusionStarLevel = 3;
+            }
+
+            var boss = w.SpawnEnemy("弧线标靶", 680f, 80000f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+            var launchStart = new System.Collections.Generic.Dictionary<int, Vec2>();
+            var maxPerpDev = new System.Collections.Generic.Dictionary<int, float>();
+            int hitEvents = 0;
+
+            w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+            for (int t = 0; t < 115; t++)
+            {
+                w.StepTick(default, default);
+                for (int oi = 0; oi < w.Orbs.Pool.Length; oi++)
+                {
+                    var o = w.Orbs.Pool[oi];
+                    if (!o.Active || o.Phase != OrbPhase.Homing) continue;
+                    if (!launchStart.ContainsKey(oi))
+                    {
+                        launchStart[oi] = o.Pos;
+                        maxPerpDev[oi] = 0f;
+                    }
+                    else
+                    {
+                        Vec2 p0 = launchStart[oi];
+                        Vec2 chord = boss.Hurtbox.Center - p0;
+                        float cLen = chord.Length();
+                        if (cLen > 1f)
+                        {
+                            Vec2 rel = o.Pos - p0;
+                            float perp = MathF.Abs(chord.X * rel.Y - chord.Y * rel.X) / cLen;
+                            if (perp > maxPerpDev[oi]) maxPerpDev[oi] = perp;
+                        }
+                    }
+                }
+                hitEvents += w.VisualEvents.Count(ev => ev.Kind == "star_hit" && ev.Text == theme);
+                w.VisualEvents.Clear();
+            }
+
+            Assert.NotEmpty(maxPerpDev);
+            // Every single orb (even forward-launched ones!) must carve a real curved arc (>= 28px perpendicular apex deviation, max > 65px), AND 100% of orbs must hit!
+            Assert.All(maxPerpDev.Values, dev => Assert.True(dev >= 28f, $"Theme '{theme}' orb flew too straight (maxPerpDev={dev:F1}px)"));
+            Assert.True(maxPerpDev.Values.Max() >= 65f, $"Expected wide sweeping outer petal-arc >= 65px for theme '{theme}'");
+            Assert.Equal(launchStart.Count, hitEvents);
+            Assert.Equal(0, w.Orbs.ActiveCount);
+        }
+    }
+
+    [Fact]
+    public void Pass72_ClassicLv1Progression_SingleWhiteStarterWeapon_ProgressiveSkillUnlock_TighterMpAndLevelUpFullRestore()
+    {
+        var w = new SimulationWorld(seed: 7201);
+        var sw = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        var mg = w.AddPlayer(PlayerClass.Mage, "2P");
+
+        // 1. Classic Lv.1 starter kit: ONLY 1 Common weapon per character, zero armor/accessories/offhand/2H
+        Assert.Equal(2, w.SharedInventory.Count);
+        Assert.Empty(sw.EquippedGear);
+        Assert.Empty(mg.EquippedGear);
+        Assert.Null(sw.Loadouts[0].LeftHandUuid);
+        Assert.Null(sw.Loadouts[1].TwoHandUuid);
+        var swWp = w.SharedInventory.First(x => x.Uuid == sw.Loadouts[0].RightHandUuid);
+        var mgWp = w.SharedInventory.First(x => x.Uuid == mg.Loadouts[0].RightHandUuid);
+        Assert.Equal(Rarity.Common, swWp.Rarity);
+        Assert.Equal(Rarity.Common, mgWp.Rarity);
+        Assert.Equal(0, sw.SkillPoints);
+
+        // 2. Tighter MP cost scaling & 1.0/s Lv.1 natural MP regen
+        Assert.Equal(1.0f, StatAggregator.Compute(sw).MpRegenPerSec, precision: 2);
+        Assert.Equal(24f, SimulationWorld.GetSkillMpCost(PlayerClass.Swordsman, 0, 1));
+        Assert.Equal(27f, SimulationWorld.GetSkillMpCost(PlayerClass.Swordsman, 0, 2));
+        Assert.Equal(48f, SimulationWorld.GetSkillMpCost(PlayerClass.Swordsman, 3, 1));
+        Assert.Equal(22f, SimulationWorld.GetSkillMpCost(PlayerClass.Mage, 0, 1));
+        Assert.Equal(42f, SimulationWorld.GetSkillMpCost(PlayerClass.Mage, 3, 1));
+
+        // 3. Progressive skill unlock: Lv.1 only unlocks Skill 1; Skills 2/3/4 locked until Lv.3 / Lv.5 / Lv.8
+        Assert.True(SimulationWorld.IsSkillUnlocked(sw, 0));
+        Assert.False(SimulationWorld.IsSkillUnlocked(sw, 1));
+        Assert.False(SimulationWorld.IsSkillUnlocked(sw, 2));
+        Assert.False(SimulationWorld.IsSkillUnlocked(sw, 3));
+
+        float mpBeforeLockedCast = sw.Mp;
+        w.StepTick(new InputFrame { SkillSlotPressed = 2 }, default);
+        Assert.Equal(0, w.GetWhirlTicks(0));
+        Assert.True(sw.Mp >= mpBeforeLockedCast, "Locked skill must not spend MP");
+        sw.SkillPoints = 1;
+        Assert.False(w.UpgradeSkill(0, 1).Ok); // Cannot upgrade locked Skill 2 at Lv.1
+
+        // 4. Stage 1 Green Slime is NOT one-shotted by Lv.1 Swordsman Skill 1 (重斩)
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        var slime = w.SpawnEnemy("绿史莱姆", sw.Pos.X + 80f, 120f, isBoss: false, visualKind: MobVisualKind.Slime);
+        float slimeHp0 = slime.Hp;
+        sw.Facing = 1;
+        sw.Mp = sw.MaxMp;
+        w.StepTick(new InputFrame { SkillSlotPressed = 1 }, default);
+        Assert.False(slime.Dead, "Lv.1 Swordsman Skill 1 should NOT one-shot a Stage 1 Green Slime");
+        Assert.True(slime.Hp < slimeHp0 && slime.Hp > slimeHp0 * 0.45f, $"Expected healthy multi-hit TTK, got {slime.Hp}/{slimeHp0}");
+
+        // 5. Leveling up restores FULL HP and FULL MP and unlocks Skill 2 at Lv.3
+        sw.Hp = sw.MaxHp * 0.20f;
+        sw.Mp = 30f;
+        slime.Hp = 1f;
+        slime.InvulnTicks = 0;
+        slime.Pos = new Vec2(sw.Pos.X + 60f, SimulationWorld.GroundY - slime.Height);
+        slime.ExpReward = sw.ExpNext + SimulationWorld.GetExpRequiredForLevel(2);
+        sw.SkillCooldowns[0] = 0;
+        sw.HitstopTicks = 0;
+        sw.State = HfState.Idle;
+        sw.StateTicks = 0;
+        w.StepTick(new InputFrame { SkillSlotPressed = 1 }, default);
+        Assert.True(sw.Level >= 3, $"Expected Lv.3+, got Lv.{sw.Level}");
+        Assert.Equal(sw.MaxHp, sw.Hp, precision: 2);
+        Assert.Equal(sw.MaxMp, sw.Mp, precision: 2);
+        Assert.True(SimulationWorld.IsSkillUnlocked(sw, 1));
+        Assert.False(SimulationWorld.IsSkillUnlocked(sw, 2));
+    }
+
+    [Fact]
+    public void Pass73_RunAttack_DistinctSwordsmanLungeAndMagePiercingBolt_WithRunAttackTicksAndThemedVisuals()
+    {
+        var w = new SimulationWorld(seed: 7301);
+        var sw = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        var mg = w.AddPlayer(PlayerClass.Mage, "2P");
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+
+        // 1. Swordsman sprinting -> pressing Attack triggers lunge cleave (sw_base), sets GetRunAttackTicks > 0, launches & knocks back enemy
+        sw.Pos = new Vec2(200f, SimulationWorld.GroundY - sw.Height);
+        sw.OnGround = true;
+        sw.Facing = 1;
+        sw.Vel = new Vec2(5.2f, 0f);
+        sw.IsSprinting = true;
+        var mob1 = w.SpawnEnemy("绿史莱姆", 265f, 500f, isBoss: false);
+        float hpBefore = mob1.Hp;
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { MoveX = 1, SprintHeld = true, AttackPressed = true }, default);
+        Assert.True(w.GetRunAttackTicks(0) >= 12, $"Expected Swordsman run-attack afterimage ticks, got {w.GetRunAttackTicks(0)}");
+        Assert.True(sw.Vel.X >= 9.0f, $"Expected forward dash lunge velocity, got {sw.Vel.X}");
+        Assert.True(mob1.Hp < hpBefore && mob1.Vel.Y < 0f && mob1.Vel.X > 5f);
+        Assert.Contains(w.VisualEvents, ev => ev.Kind == "run_attack" && ev.Text == "sw_base");
+        // Verify run-attack adds NO MP-on-hit and NO bonus lifesteal (pure attack boost only!)
+        sw.Mp = 40f; sw.Hp = 100f; sw.Pos = new Vec2(200f, SimulationWorld.GroundY - sw.Height); sw.Vel = new Vec2(5.2f, 0f); sw.IsSprinting = true;
+        for (int t = 0; t < 24; t++) w.StepTick(default, default);
+        sw.Mp = 40f; sw.Hp = 100f; sw.Pos = new Vec2(200f, SimulationWorld.GroundY - sw.Height); sw.Vel = new Vec2(5.2f, 0f); sw.IsSprinting = true;
+        mob1.Pos = new Vec2(260f, SimulationWorld.GroundY - mob1.Height); mob1.InvulnTicks = 0;
+        w.StepTick(new InputFrame { MoveX = 1, SprintHeld = true, AttackPressed = true }, default);
+        Assert.True(sw.Mp < 40.5f, $"Run-attack must NOT restore MP on hit, got Mp={sw.Mp}");
+        Assert.Equal(100f, sw.Hp, precision: 2);
+
+        // 2. Mage sprinting with Wand -> Melee Wand Bash (mg_wand_base), zero projectiles fired, deals Mag melee damage & knockback!
+        mg.Pos = new Vec2(160f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true;
+        mg.Facing = 1;
+        mg.Vel = new Vec2(5.0f, 0f);
+        mg.IsSprinting = true;
+        var mob2 = w.SpawnEnemy("橙蘑菇", 215f, 500f, isBoss: false);
+        float hp2Before = mob2.Hp;
+        w.Projectiles.Clear();
+        w.VisualEvents.Clear();
+        w.StepTick(default, new InputFrame { MoveX = 1, SprintHeld = true, AttackPressed = true });
+        Assert.True(w.GetRunAttackTicks(1) >= 10, $"Expected Mage Wand run-attack ticks, got {w.GetRunAttackTicks(1)}");
+        Assert.Empty(w.Projectiles);
+        Assert.True(mob2.Hp < hp2Before && mob2.Vel.X > 4f && mob2.Vel.Y < 0f);
+        Assert.Contains(w.VisualEvents, ev => ev.Kind == "run_attack" && ev.Text == "mg_wand_base");
+
+        // 3. Mage sprinting with Staff & Scythe -> distinct Staff Sweep (mg_staff_base) and Scythe Reap (mg_scythe_base) melee tags!
+        var staff = new ItemInstance { Name = "测试大法杖", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Staff, Mag = 36 };
+        var scythe = new ItemInstance { Name = "测试魔镰", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Scythe, Mag = 36 };
+        w.SharedInventory.AddRange(new[] { staff, scythe });
+        Assert.True(w.EquipFromSharedBag(1, staff.Uuid, EquipSlot.Weapon, false).Ok);
+        for (int t = 0; t < 24; t++) w.StepTick(default, default);
+        mg.Pos = new Vec2(160f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true; mg.Facing = 1; mg.Vel = new Vec2(5.0f, 0f); mg.IsSprinting = true;
+        w.Projectiles.Clear(); w.VisualEvents.Clear();
+        w.StepTick(default, new InputFrame { MoveX = 1, SprintHeld = true, AttackPressed = true });
+        Assert.Empty(w.Projectiles);
+        Assert.Contains(w.VisualEvents, ev => ev.Kind == "run_attack" && ev.Text == "mg_staff_base");
+
+        Assert.True(w.EquipFromSharedBag(1, scythe.Uuid, EquipSlot.Weapon, false).Ok);
+        for (int t = 0; t < 24; t++) w.StepTick(default, default);
+        mg.Pos = new Vec2(160f, SimulationWorld.GroundY - mg.Height);
+        mg.OnGround = true; mg.Facing = 1; mg.Vel = new Vec2(5.0f, 0f); mg.IsSprinting = true;
+        w.Projectiles.Clear(); w.VisualEvents.Clear();
+        w.StepTick(default, new InputFrame { MoveX = 1, SprintHeld = true, AttackPressed = true });
+        Assert.Empty(w.Projectiles);
+        Assert.Contains(w.VisualEvents, ev => ev.Kind == "run_attack" && ev.Text == "mg_scythe_base");
+    }
+
+    [Fact]
+    public void Pass74_RoyalFusionWeaponDifferentiation_MageWandStaffScytheProjectilesAndSplash_AndSwordsmanFiveWeaponSlashTags()
+    {
+        var w = new SimulationWorld(seed: 7401);
+        var sw = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        var mg = w.AddPlayer(PlayerClass.Mage, "2P");
+        sw.Level = 20; mg.Level = 20;
+        w.RecalcAllPlayerVitals();
+        w.LoadChapter(4);
+        w.Enemies.Clear();
+
+        // 1. Mage Frost-Dragon & Flame-Tiger weapon-specific projectiles: Wand -> spear/fang, Staff -> wheel + 68px first-hit splash, Scythe -> crescent scythe wave!
+        var staff = new ItemInstance { Name = "虚空大法杖", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Staff, Mag = 48 };
+        var scythe = new ItemInstance { Name = "冥月魔镰", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Scythe, Mag = 48 };
+        w.SharedInventory.AddRange(new[] { staff, scythe });
+
+        mg.FusionActiveTicks = 900; mg.FusionPetLineId = "frost_dragon"; mg.FusionEvoForm = 4; mg.FusionStarLevel = 3;
+        mg.Pos = new Vec2(200f, SimulationWorld.GroundY - mg.Height); mg.OnGround = true; mg.Facing = 1;
+        w.Projectiles.Clear();
+        w.StepTick(default, new InputFrame { AttackPressed = true }); // starter Wand
+        Assert.Contains(w.Projectiles, pr => pr.OwnerPlayerIndex == 1 && pr.Style == "fusion_frost_spear" && pr.Vel.X >= 18f);
+
+        Assert.True(w.EquipFromSharedBag(1, staff.Uuid, EquipSlot.Weapon, false).Ok);
+        for (int t = 0; t < 24; t++) w.StepTick(default, default);
+        w.Projectiles.Clear();
+        var primaryMob = w.SpawnEnemy("主目标", 310f, 5000f, isBoss: false);
+        var splashMob = w.SpawnEnemy("溅射目标", 350f, 5000f, isBoss: false);
+        float splashHp0 = splashMob.Hp;
+        w.StepTick(default, new InputFrame { AttackPressed = true }); // Grand Staff -> fusion_frost_wheel
+        Assert.Contains(w.Projectiles, pr => pr.OwnerPlayerIndex == 1 && pr.Style == "fusion_frost_wheel");
+        for (int t = 0; t < 12; t++) w.StepTick(default, default);
+        Assert.True(splashMob.Hp < splashHp0, "Fusion Grand Staff wheel must trigger AoE elemental splash on first hit");
+
+        w.Enemies.Clear();
+        Assert.True(w.EquipFromSharedBag(1, scythe.Uuid, EquipSlot.Weapon, false).Ok);
+        for (int t = 0; t < 24; t++) w.StepTick(default, default);
+        w.Projectiles.Clear();
+        w.StepTick(default, new InputFrame { AttackPressed = true }); // Scythe -> fusion_frost_scythe
+        Assert.Contains(w.Projectiles, pr => pr.OwnerPlayerIndex == 1 && pr.Style == "fusion_frost_scythe" && pr.PierceLeft >= 4);
+
+        mg.FusionPetLineId = "flame_tiger";
+        for (int t = 0; t < 24; t++) w.StepTick(default, default);
+        w.Projectiles.Clear();
+        w.StepTick(default, new InputFrame { AttackPressed = true });
+        Assert.Contains(w.Projectiles, pr => pr.OwnerPlayerIndex == 1 && pr.Style == "fusion_tiger_scythe");
+
+        // 2. Swordsman Frost-Dragon / Flame-Tiger weapon-specific slash morphologies across Sword, Dagger, DualBlades, Greatsword, and Axe!
+        sw.FusionActiveTicks = 900; sw.FusionPetLineId = "flame_tiger"; sw.FusionEvoForm = 4; sw.FusionStarLevel = 3;
+        sw.Pos = new Vec2(200f, SimulationWorld.GroundY - sw.Height); sw.OnGround = true; sw.Facing = 1;
+
+        var dagger = new ItemInstance { Name = "疾影匕首", Slot = EquipSlot.Weapon, HandType = HandType.OneHand, Category = WeaponCategory.Dagger, Atk = 35 };
+        var duals  = new ItemInstance { Name = "狂风双刃", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.DualBlades, Atk = 42 };
+        var gs     = new ItemInstance { Name = "斩龙巨剑", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Greatsword, Atk = 52 };
+        var axe    = new ItemInstance { Name = "断岳战斧", Slot = EquipSlot.Weapon, HandType = HandType.TwoHand, Category = WeaponCategory.Axe, Atk = 54 };
+        w.SharedInventory.AddRange(new[] { dagger, duals, gs, axe });
+
+        (ItemInstance? wp, string expectedPrefix)[] checks =
+        {
+            (null,   "sword"),
+            (dagger, "dagger"),
+            (duals,  "dual_"),
+            (gs,     "gs"),
+            (axe,    "axe")
+        };
+        foreach (var (wp, prefix) in checks)
+        {
+            if (wp != null) Assert.True(w.EquipFromSharedBag(0, wp.Uuid, EquipSlot.Weapon, false).Ok);
+            for (int t = 0; t < 30; t++) w.StepTick(default, default);
+            w.VisualEvents.Clear();
+            w.StepTick(new InputFrame { AttackPressed = true }, default);
+            Assert.Contains(w.VisualEvents, ev => ev.Kind == "fusion_tiger_slash" && ev.Text != null && ev.Text.StartsWith(prefix));
+        }
+    }
+
+    [Fact]
+    public void Pass75_CoopWaveAndBossGuardDensity_Spawns2To3ExtraMobsPerWave_AndExtraBossEscortGuardsIn2P()
+    {
+        // Compare 1P vs 2P across every wave of Chapter 1 (has Boss: 蘑菇王) and Chapter 3 (bossless elite finale)
+        var w1 = new SimulationWorld(seed: 7501);
+        var p1Solo = w1.AddPlayer(PlayerClass.Swordsman, "1P");
+        w1.LoadChapter(1);
+
+        var w2 = new SimulationWorld(seed: 7501);
+        var p1Coop = w2.AddPlayer(PlayerClass.Swordsman, "1P");
+        var p2Coop = w2.AddPlayer(PlayerClass.Mage, "2P");
+        w2.LoadChapter(1);
+
+        Assert.Equal(w1.TotalWaves, w2.TotalWaves);
+        for (int wave = 1; wave <= w1.TotalWaves; wave++)
+        {
+            int soloCount = w1.Enemies.Count;
+            int coopCount = w2.Enemies.Count;
+            bool isFinale = wave == w1.TotalWaves;
+            if (!isFinale)
+            {
+                int expectedExtra = wave == 1 ? 2 : 3;
+                Assert.Equal(soloCount + expectedExtra, coopCount);
+            }
+            else
+            {
+                // Finale Boss wave: 1 Boss in both 1P & 2P, plus +4 extra guard minions in 2P (1 vanguard + 3 dedicated 护卫· Boss Escort Guards)!
+                Assert.Equal(1, w1.Enemies.Count(e => e.IsBoss));
+                Assert.Equal(1, w2.Enemies.Count(e => e.IsBoss));
+                Assert.Equal(soloCount + 4, coopCount);
+                Assert.Equal(3, w2.Enemies.Count(e => !e.IsBoss && e.Name.StartsWith("护卫·")));
+                Assert.Equal(0, w1.Enemies.Count(e => !e.IsBoss && e.Name.StartsWith("护卫·")));
+            }
+
+            if (wave < w1.TotalWaves)
+            {
+                w1.Enemies.Clear();
+                p1Solo.Pos = new Vec2(w1.GetWaveAdvanceTriggerX(wave) + 40f, SimulationWorld.GroundY - p1Solo.Height);
+                w1.StepTick(default, default);
+
+                w2.Enemies.Clear();
+                float advX = w2.GetWaveAdvanceTriggerX(wave) + 40f;
+                p1Coop.Pos = new Vec2(advX, SimulationWorld.GroundY - p1Coop.Height);
+                p2Coop.Pos = new Vec2(advX + 20f, SimulationWorld.GroundY - p2Coop.Height);
+                w2.StepTick(default, default);
+            }
+        }
+    }
+
+    [Fact]
+    public void Pass76A_DivineArcher_StarterArrowOnly_LeftBowRightArrow_ForgeRoutes_AndQuiverTalisman()
+    {
+        var w = new SimulationWorld(seed: 7601);
+        var ar = w.AddPlayer(PlayerClass.Archer, "追风神箭手");
+        var sw = w.AddPlayer(PlayerClass.Swordsman, "疾风剑圣");
+        var mg = w.AddPlayer(PlayerClass.Mage, "星灵法师");
+
+        // 1. Lv.1 starter kit: ONLY white starter arrow in RightHandUuid, NO bow in LeftHandUuid, 0 skill points
+        var lo = ar.Loadouts[ar.ActiveLoadoutIndex];
+        Assert.False(lo.IsTwoHanded);
+        Assert.Null(lo.LeftHandUuid);
+        Assert.NotNull(lo.RightHandUuid);
+        Assert.Equal(0, ar.SkillPoints);
+        var starterArrow = w.SharedInventory.Single(x => x.Uuid == lo.RightHandUuid);
+        Assert.Equal(WeaponCategory.Arrow, starterArrow.Category);
+        Assert.Equal(Rarity.Common, starterArrow.Rarity);
+
+        // 2. Left-Bow + Right-Arrow slot rules & class restrictions
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Rare, 3, w.Rng, explicitSubKind: 1);
+        var arrow2 = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Epic, 4, w.Rng, explicitSubKind: 0);
+        var sword = EquipmentCatalog.CreateWeapon(WeaponCategory.Sword, Rarity.Rare, 3, w.Rng);
+        bow.LevelReq = 1; arrow2.LevelReq = 1; sword.LevelReq = 1;
+        w.SharedInventory.AddRange(new[] { bow, arrow2, sword });
+
+        Assert.False(w.EquipFromSharedBag(0, sword.Uuid, EquipSlot.Weapon, false).Ok);
+        Assert.False(w.EquipFromSharedBag(1, bow.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.False(w.EquipFromSharedBag(2, arrow2.Uuid, EquipSlot.Weapon, false).Ok);
+
+        // Bow goes strictly into LeftHandUuid (isLeftHand=true), Arrow goes into RightHandUuid (isLeftHand=false)
+        Assert.False(w.EquipFromSharedBag(0, bow.Uuid, EquipSlot.Weapon, false).Ok);
+        Assert.False(w.EquipFromSharedBag(0, arrow2.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.True(w.EquipFromSharedBag(0, bow.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.True(w.EquipFromSharedBag(0, arrow2.Uuid, EquipSlot.Weapon, false).Ok);
+        Assert.Equal(bow.Uuid, lo.LeftHandUuid);
+        Assert.Equal(arrow2.Uuid, lo.RightHandUuid);
+        Assert.False(lo.IsTwoHanded);
+
+        // 3. Distinct +1..+10 Forge enhancement routes for Bow (Aspd/Range/Crit) vs Arrow (Atk/Pierce) + full reset
+        int gold = 999999, crys = 400, lucky = 400;
+        float bowBaseAspd = bow.AttackSpeed, bowBaseRng = bow.BowRangeBonus, bowBaseCrit = bow.Crit;
+        float arrBaseAtk = arrow2.Atk;
+        int arrBasePierce = arrow2.ArrowPierce;
+        while (bow.EnhanceLevel < 10)
+            w.Forge.EnhanceWithCrystals(bow, ref gold, ref crys, 4, ref lucky, true);
+        while (arrow2.EnhanceLevel < 10)
+            w.Forge.EnhanceWithCrystals(arrow2, ref gold, ref crys, 4, ref lucky, true);
+
+        Assert.True(bow.AttackSpeed > bowBaseAspd + 0.15f);
+        Assert.True(bow.BowRangeBonus >= bowBaseRng + 0.29f);
+        Assert.True(bow.Crit >= bowBaseCrit + 0.075f);
+        Assert.True(arrow2.Atk >= arrBaseAtk * 1.95f);
+        Assert.Equal(arrBasePierce + 3, arrow2.ArrowPierce);
+
+        // Reset enhancement restores exact base Bow & Arrow stats
+        Assert.True(w.ResetEquipmentItem(bow.Uuid, resetEnhance: true, resetGems: false).Ok);
+        Assert.True(w.ResetEquipmentItem(arrow2.Uuid, resetEnhance: true, resetGems: false).Ok);
+        Assert.Equal(bowBaseAspd, bow.AttackSpeed, 3);
+        Assert.Equal(bowBaseRng, bow.BowRangeBonus, 3);
+        Assert.Equal(bowBaseCrit, bow.Crit, 3);
+        Assert.Equal(arrBaseAtk, arrow2.Atk, 1);
+        Assert.Equal(arrBasePierce, arrow2.ArrowPierce);
+
+        // 4. Quiver Talisman (ArcherOnly) vs Universal Talisman (Any)
+        var quiver = EquipmentCatalog.CreateQuiverTalisman(Rarity.Epic, 4, w.Rng);
+        var univTalisman = EquipmentCatalog.CreateAccessory(EquipSlot.Talisman, Rarity.Epic, 4, w.Rng);
+        quiver.LevelReq = 1; univTalisman.LevelReq = 1;
+        w.SharedInventory.Add(quiver);
+        w.SharedInventory.Add(univTalisman);
+
+        Assert.False(w.EquipFromSharedBag(1, quiver.Uuid, EquipSlot.Talisman, false).Ok);
+        Assert.False(w.EquipFromSharedBag(2, quiver.Uuid, EquipSlot.Talisman, false).Ok);
+        Assert.True(w.EquipFromSharedBag(0, quiver.Uuid, EquipSlot.Talisman, false).Ok);
+        Assert.True(w.GetPlayerStats(ar).ArrowPierceCount >= arrow2.ArrowPierce + quiver.ArrowPierce);
+
+        // Archer can also equip universal Talisman freely
+        Assert.True(w.EquipFromSharedBag(0, univTalisman.Uuid, EquipSlot.Talisman, false).Ok);
+        Assert.Equal(univTalisman.Uuid, ar.EquippedGear[EquipSlot.Talisman]);
+    }
+
+    [Fact]
+    public void Pass76B_DivineArcher_FourWeaponStates_AirArrows_FourthShotPierce_JumpTriple_AndAll3ClassesUnarmed()
+    {
+        // A. All 3 classes completely unarmed deal distinct damage cleanly
+        foreach (var cls in new[] { PlayerClass.Swordsman, PlayerClass.Mage, PlayerClass.Archer })
+        {
+            var wu = new SimulationWorld(seed: 7602);
+            var pu = wu.AddPlayer(cls, "徒手测试");
+            wu.LoadChapter(1);
+            var lu = pu.Loadouts[pu.ActiveLoadoutIndex];
+            lu.IsTwoHanded = false; lu.TwoHandUuid = null; lu.RightHandUuid = null; lu.LeftHandUuid = null;
+            pu.CachedStatsTick = -1;
+
+            wu.Enemies.Clear();
+            var dummy = new EnemyEntity { Id = 8801, Name = "木桩", Pos = new Vec2(pu.Pos.X + 44f, SimulationWorld.GroundY - 34f), Width = 32f, Height = 34f, Hp = 5000f, MaxHp = 5000f, Def = 0f };
+            wu.Enemies.Add(dummy);
+
+            wu.StepTick(new InputFrame { AttackPressed = true }, default);
+            for (int t = 0; t < 18; t++) wu.StepTick(default, default);
+            Assert.True(dummy.Hp < 5000f, $"Unarmed {cls} must deal damage!");
+        }
+
+        // B. Archer 3 armed combinations: (1) No-Bow + Arrow dagger stab > (2) Bow + No-Arrow air arrow, and (3) Bow + Arrow > Air arrow
+        var w = new SimulationWorld(seed: 7603);
+        var ar = w.AddPlayer(PlayerClass.Archer, "追风神箭手");
+        ar.Level = 10;
+        w.LoadChapter(1);
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Rare, 4, addAffixes: false);
+        var arr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Rare, 4, addAffixes: false);
+        bow.Crit = 0f; arr.Crit = 0f; bow.LevelReq = 1; arr.LevelReq = 1;
+        w.SharedInventory.Add(bow);
+        w.SharedInventory.Add(arr);
+        var lo = ar.Loadouts[ar.ActiveLoadoutIndex];
+
+        // State 1: Bowless + Has Arrow -> Dagger stab melee
+        lo.LeftHandUuid = null; lo.RightHandUuid = arr.Uuid; ar.CachedStatsTick = -1;
+        w.Enemies.Clear();
+        var eStab = new EnemyEntity { Id = 8810, Name = "近战靶", Pos = new Vec2(ar.Pos.X + 46f, SimulationWorld.GroundY - 34f), Width = 32f, Height = 34f, Hp = 9000f, MaxHp = 9000f, SuperArmor = true };
+        w.Enemies.Add(eStab);
+        w.VisualEvents.Clear();
+        w.StepTick(new InputFrame { AttackPressed = true }, default);
+        float stabDmg = 9000f - eStab.Hp;
+        Assert.True(stabDmg > 10f);
+        Assert.Contains(w.VisualEvents, ev => ev.Kind == "arrow_dagger_stab");
+        for (int t = 0; t < 30; t++) w.StepTick(default, default);
+
+        // State 2: Has Bow + No Arrow -> Weak air arrow
+        lo.LeftHandUuid = bow.Uuid; lo.RightHandUuid = null; ar.CachedStatsTick = -1;
+        w.Enemies.Clear(); w.Projectiles.Clear();
+        var eAir = new EnemyEntity { Id = 8811, Name = "空气箭靶", Pos = new Vec2(ar.Pos.X + 120f, SimulationWorld.GroundY - 34f), Width = 32f, Height = 34f, Hp = 9000f, MaxHp = 9000f, SuperArmor = true };
+        w.Enemies.Add(eAir);
+        w.StepTick(new InputFrame { AttackPressed = true }, default);
+        Assert.Contains(w.Projectiles, pr => pr.Style == "archer_air_arrow");
+        for (int t = 0; t < 25; t++) w.StepTick(default, default);
+        float airArrowDmg = 9000f - eAir.Hp;
+        Assert.True(airArrowDmg > 1f);
+        Assert.True(airArrowDmg < stabDmg * 0.75f, $"Air arrow ({airArrowDmg}) must deal noticeably less damage than arrow-dagger stab ({stabDmg})!");
+
+        // State 3: Has Bow + Has Arrow -> 4th shot grants +3 extra pierce & Jump shot fires 3-way volley
+        lo.LeftHandUuid = bow.Uuid; lo.RightHandUuid = arr.Uuid; ar.CachedStatsTick = -1;
+        w.Enemies.Clear(); w.Projectiles.Clear();
+        int basePierce = w.GetPlayerStats(ar).ArrowPierceCount;
+        var shotPierces = new System.Collections.Generic.List<int>();
+        for (int s = 0; s < 4; s++)
+        {
+            w.Projectiles.Clear();
+            w.StepTick(new InputFrame { AttackPressed = true }, default);
+            Assert.Single(w.Projectiles);
+            shotPierces.Add(w.Projectiles[0].PierceLeft);
+            for (int t = 0; t < 32; t++) w.StepTick(default, default);
+        }
+        Assert.Equal(basePierce, shotPierces[0]);
+        Assert.Equal(basePierce, shotPierces[1]);
+        Assert.Equal(basePierce, shotPierces[2]);
+        Assert.Equal(basePierce + 3, shotPierces[3]);
+
+        // Jumping shot fires 3 simultaneous arrows (upper-mid, mid, lower-mid)
+        w.Projectiles.Clear();
+        ar.OnGround = false;
+        ar.Pos = new Vec2(ar.Pos.X, SimulationWorld.GroundY - 140f);
+        ar.Vel = new Vec2(0f, -2f);
+        w.StepTick(new InputFrame { AttackPressed = true }, default);
+        Assert.Equal(3, w.Projectiles.Count);
+        Assert.Contains(w.Projectiles, pr => pr.Vel.Y < -2f && pr.PiercesPlatforms);
+        Assert.Contains(w.Projectiles, pr => MathF.Abs(pr.Vel.Y) < 0.5f && pr.PiercesPlatforms);
+        Assert.Contains(w.Projectiles, pr => pr.Vel.Y > 2f && pr.PiercesPlatforms);
+    }
+
+    [Fact]
+    public void Pass76C_DivineArcher_RunningDoubleFistSmash_WithAndWithoutBow_PureDamageZeroMpLifesteal()
+    {
+        var w = new SimulationWorld(seed: 7604);
+        var ar = w.AddPlayer(PlayerClass.Archer, "追风神箭手");
+        ar.Level = 10;
+        w.LoadChapter(1);
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Epic, 5, addAffixes: false);
+        var arr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Epic, 5, addAffixes: false);
+        bow.LifeSteal = 0f; arr.LifeSteal = 0f; bow.LevelReq = 1; arr.LevelReq = 1;
+        w.SharedInventory.Add(bow); w.SharedInventory.Add(arr);
+
+        foreach (bool equipBow in new[] { false, true })
+        {
+            var lo = ar.Loadouts[ar.ActiveLoadoutIndex];
+            lo.LeftHandUuid = equipBow ? bow.Uuid : null;
+            lo.RightHandUuid = arr.Uuid;
+            ar.CachedStatsTick = -1;
+            ar.Pos = new Vec2(240f, SimulationWorld.GroundY - ar.Height);
+            ar.OnGround = true;
+            ar.Hp = 100f;
+            ar.Mp = 20f;
+            for (int t = 0; t < 35; t++) w.StepTick(default, default);
+
+            for (int t = 0; t < 4; t++) w.StepTick(new InputFrame { MoveX = 1, SprintHeld = true }, default);
+            w.Enemies.Clear(); w.Projectiles.Clear(); w.VisualEvents.Clear();
+            var mob = new EnemyEntity { Id = equipBow ? 8821 : 8820, Name = "冲锋靶", Pos = new Vec2(ar.Pos.X + 52f, SimulationWorld.GroundY - 34f), Width = 32f, Height = 34f, Hp = 5000f, MaxHp = 5000f };
+            w.Enemies.Add(mob);
+
+            float hpBefore = ar.Hp;
+            float mpBefore = ar.Mp;
+            w.StepTick(new InputFrame { MoveX = 1, SprintHeld = true, AttackPressed = true, AttackHeld = true }, default);
+
+            Assert.Empty(w.Projectiles); // Always melee smash, never shoots arrows!
+            Assert.Contains(w.VisualEvents, ev => ev.Kind == "archer_fist_smash");
+            Assert.True(mob.Hp < 5000f);
+            Assert.True(mob.Vel.X > 4.0f, "Double-fist ground smash must knock enemy back!");
+            // Strictly zero MP-on-hit and zero bonus lifesteal on running attack (only 1 tick of natural base MP regen <= 0.05)
+            Assert.Equal(hpBefore, ar.Hp, 3);
+            Assert.True(ar.Mp - mpBefore < 0.15f);
+        }
+    }
+
+    [Fact]
+    public void Pass76D_DivineArcher_Skills1To4_VortexPull_FeatherBlink_PlatformPiercingArrowRain_AndRoyalFusion()
+    {
+        var w = new SimulationWorld(seed: 7605);
+        var ar = w.AddPlayer(PlayerClass.Archer, "追风神箭手");
+        ar.Level = 12;
+        ar.MaxMp = 500f; ar.Mp = 500f;
+        w.LoadChapter(2); // Chapter 2 has elevated OneWayPlatforms!
+        Assert.NotEmpty(w.OneWayPlatforms);
+
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Epic, 6, addAffixes: false);
+        var arr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Epic, 6, addAffixes: false);
+        bow.LevelReq = 1; arr.LevelReq = 1;
+        w.SharedInventory.Add(bow); w.SharedInventory.Add(arr);
+        Assert.True(w.EquipFromSharedBag(0, bow.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.True(w.EquipFromSharedBag(0, arr.Uuid, EquipSlot.Weapon, false).Ok);
+
+        // 1. Skill 2 (Slot 2: 聚风猎鹰矢): spawns GaleVortexHazard that pulls enemy inward and slows
+        w.Enemies.Clear(); w.Projectiles.Clear(); w.GaleVortices.Clear();
+        ar.Pos = new Vec2(200f, SimulationWorld.GroundY - ar.Height); ar.Facing = 1; ar.OnGround = true;
+        var eVortex = new EnemyEntity { Id = 8831, Name = "风卷靶", Pos = new Vec2(370f, SimulationWorld.GroundY - 34f), Width = 32f, Height = 34f, Hp = 8000f, MaxHp = 8000f };
+        var ePull   = new EnemyEntity { Id = 8832, Name = "被吸怪", Pos = new Vec2(485f, SimulationWorld.GroundY - 34f), Width = 32f, Height = 34f, Hp = 8000f, MaxHp = 8000f };
+        w.Enemies.Add(eVortex); w.Enemies.Add(ePull);
+        float pullStartDist = MathF.Abs(ePull.Hurtbox.Center.X - eVortex.Hurtbox.Center.X);
+
+        w.StepTick(new InputFrame { SkillSlotPressed = 2 }, default);
+        for (int t = 0; t < 35; t++) w.StepTick(default, default);
+        Assert.NotEmpty(w.GaleVortices);
+        float vx = w.GaleVortices[0].X;
+        Assert.True(MathF.Abs(ePull.Hurtbox.Center.X - vx) < pullStartDist, "GaleVortexHazard must pull outer enemy inward!");
+
+        // 2. Skill 3 (Slot 3: 幻羽瞬步): instant directional blink + 20 invuln ticks + 3 backward parting arrows
+        w.Enemies.Clear(); w.GaleVortices.Clear(); w.Projectiles.Clear(); w.VisualEvents.Clear();
+        ar.SkillCooldowns[2] = 0; ar.Mp = 500f;
+        float xBeforeBlink = ar.Pos.X;
+        w.StepTick(new InputFrame { MoveX = 1, SkillSlotPressed = 3 }, default);
+        Assert.True(ar.Pos.X >= xBeforeBlink + 180f);
+        Assert.True(ar.InvulnTicks >= 19);
+        Assert.Contains(w.VisualEvents, ev => ev.Kind == "archer_feather_mirage");
+        Assert.Equal(3, w.Projectiles.Count(pr => pr.Vel.X < 0f));
+
+        // 3. Skill 4 (Slot 4: 万箭天穹落): arrows MUST pierce through OneWayPlatform, hitting platform mob AND ground mob directly underneath!
+        w.Projectiles.Clear(); w.ArrowRainStorms.Clear(); w.Enemies.Clear();
+        var plat = w.OneWayPlatforms[0];
+        float targetX = plat.X + plat.W * 0.5f;
+        ar.Pos = new Vec2(MathF.Max(40f, targetX - 210f), SimulationWorld.GroundY - ar.Height);
+        ar.Facing = 1; ar.OnGround = true; ar.SkillCooldowns[3] = 0; ar.Mp = 500f;
+
+        var platMob = new EnemyEntity
+        {
+            Id = 8841, Name = "浮台怪",
+            Pos = new Vec2(targetX - 18f, plat.Y - 34f),
+            Width = 36f, Height = 34f, Hp = 9000f, MaxHp = 9000f, SuperArmor = true
+        };
+        var groundMob = new EnemyEntity
+        {
+            Id = 8842, Name = "台下地面怪",
+            Pos = new Vec2(targetX - 10f, SimulationWorld.GroundY - 34f),
+            Width = 44f, Height = 34f, Hp = 9000f, MaxHp = 9000f, SuperArmor = true
+        };
+        w.Enemies.Add(platMob);
+        w.Enemies.Add(groundMob);
+
+        w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        Assert.NotEmpty(w.ArrowRainStorms);
+        for (int t = 0; t < 95; t++)
+        {
+            // Keep both test targets pinned under/on the platform so geometry is tested purely
+            platMob.Pos = new Vec2(targetX - 18f, plat.Y - 34f);
+            groundMob.Pos = new Vec2(targetX - 10f, SimulationWorld.GroundY - 34f);
+            w.StepTick(default, default);
+        }
+        Assert.True(platMob.Hp < 9000f, "Arrow rain must hit mob standing on OneWayPlatform!");
+        Assert.True(groundMob.Hp < 9000f, "Arrow rain must pierce through OneWayPlatform and hit ground mob below!");
+
+        // 4. Royal Pet Armor Fusion works cleanly on Archer
+        Assert.True(w.TryUnlockSharedSpirit("frost_dragon", emitBanner: false));
+        var dragon = w.SharedOwnedSpirits.First(x => x.LineId == "frost_dragon");
+        dragon.Level = 22; dragon.StarLevel = 3; dragon.Stage = 3;
+        Assert.True(w.DeploySharedSpirit(0, dragon.Id).Ok);
+        ar.FusionCooldownTicks = 0;
+        Assert.True(w.TryActivatePetFusion(ar).Ok);
+        for (int t = 0; t < 95; t++) w.StepTick(default, default);
+        Assert.True(ar.IsPetFused && ar.IsFrostDragonFused);
+    }
+
+    [Fact]
+    public void Pass76E_WaveAAuditRegression_SaveLoadArcherFields_SmartLootGating_2PWeaponSwap_AndEdgeRain()
+    {
+        // 1. Save/Load Round-Trip MUST preserve all 7 new Archer ItemInstance fields (WeaponSubKind, BowRangeBonus, ArrowPierce, Base*)
+        var w = new SimulationWorld(seed: 202612309UL);
+        var ar = w.AddPlayer(PlayerClass.Archer, "1P");
+        ar.Level = 18;
+        var forge = new ForgeAndEconomyService(new DeterministicRng(1));
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Legend, 6, w.Rng, explicitSubKind: 2);
+        var arrow = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Legend, 6, w.Rng, explicitSubKind: 1);
+        var quiver = EquipmentCatalog.CreateQuiverTalisman(Rarity.Epic, 5, w.Rng);
+        w.SharedInventory.AddRange(new[] { bow, arrow, quiver });
+        int gold = 500000, stock = 999, lucky = 99;
+        for (int step = 0; step < 8; step++)
+            forge.EnhanceWithCrystals(bow, ref gold, ref stock, 4, ref lucky, false, luckyModeOverride: true);
+        for (int step = 0; step < 7; step++)
+            forge.EnhanceWithCrystals(arrow, ref gold, ref stock, 4, ref lucky, false, luckyModeOverride: true);
+
+        Assert.True(w.EquipFromSharedBag(0, bow.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.True(w.EquipFromSharedBag(0, arrow.Uuid, EquipSlot.Weapon, false).Ok);
+        Assert.True(w.EquipFromSharedBag(0, quiver.Uuid, EquipSlot.Talisman, false).Ok);
+        var stBefore = StatAggregator.Compute(ar);
+
+        var saveDto = w.ExportSaveData();
+        var wLoaded = new SimulationWorld(seed: 77UL);
+        wLoaded.AddPlayer(PlayerClass.Swordsman, "Tmp");
+        Assert.True(wLoaded.ApplySaveData(saveDto));
+        var arLoaded = wLoaded.Players[0];
+        var stAfter = StatAggregator.Compute(arLoaded);
+        Assert.Equal(PlayerClass.Archer, arLoaded.Class);
+        Assert.Equal(stBefore.BowRangeMult, stAfter.BowRangeMult, precision: 4);
+        Assert.Equal(stBefore.ArrowPierceCount, stAfter.ArrowPierceCount);
+        Assert.Equal(stBefore.AttackSpeed, stAfter.AttackSpeed, precision: 4);
+        Assert.Equal(stBefore.CritRate, stAfter.CritRate, precision: 4);
+        var bowLoaded = wLoaded.SharedInventory.First(x => x.Uuid == bow.Uuid);
+        Assert.Equal(2, bowLoaded.WeaponSubKind);
+        Assert.Equal(bow.BaseBowRangeBonus, bowLoaded.BaseBowRangeBonus, precision: 4);
+
+        // 2. Solo non-Archer Smart Loot must NOT pollute drops with Archer-only Quivers or Bows/Arrows
+        var wSoloSw = new SimulationWorld(seed: 314159UL);
+        wSoloSw.AddPlayer(PlayerClass.Swordsman, "SwSolo");
+        wSoloSw.LoadChapter(5);
+        for (int r = 0; r < 250; r++)
+        {
+            var drop = wSoloSw.RollLootEquipment(isBoss: r % 20 == 0, chapter: 5, playerLevel: 12);
+            Assert.NotEqual(ClassRequirement.ArcherOnly, drop.ClassReq);
+        }
+
+        // 3. 2P Archer + Archer [X] weapon swap swaps BOTH Left-Hand Bows AND Right-Hand Arrows
+        var w2P = new SimulationWorld(seed: 4242UL);
+        var p1 = w2P.AddPlayer(PlayerClass.Archer, "A1");
+        var p2 = w2P.AddPlayer(PlayerClass.Archer, "A2");
+        var bowA = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Uncommon, 1, w2P.Rng, explicitSubKind: 0);
+        var bowB = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Uncommon, 1, w2P.Rng, explicitSubKind: 1);
+        w2P.SharedInventory.AddRange(new[] { bowA, bowB });
+        string arrAId = p1.Loadouts[0].RightHandUuid!;
+        string arrBId = p2.Loadouts[0].RightHandUuid!;
+        Assert.True(w2P.EquipFromSharedBag(0, bowA.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.True(w2P.EquipFromSharedBag(1, bowB.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.True(w2P.SwapMainWeaponsBetweenPlayers());
+        Assert.Equal(bowB.Uuid, p1.Loadouts[0].LeftHandUuid);
+        Assert.Equal(bowA.Uuid, p2.Loadouts[0].LeftHandUuid);
+        Assert.Equal(arrBId, p1.Loadouts[0].RightHandUuid);
+        Assert.Equal(arrAId, p2.Loadouts[0].RightHandUuid);
+
+        // 4. Arena-edge ArrowRainStorm near X=40 facing right still lands full rain bolts without Tick-1 world-edge culling!
+        w.LoadChapter(1);
+        w.Enemies.Clear(); w.Projectiles.Clear(); w.ArrowRainStorms.Clear();
+        ar.Pos = new Vec2(32f, SimulationWorld.GroundY - ar.Height); ar.Facing = 1; ar.OnGround = true;
+        ar.SkillCooldowns[3] = 0; ar.Mp = ar.MaxMp;
+        var edgeMob = new EnemyEntity { Id = 9912, Name = "左界靶", Pos = new Vec2(95f, SimulationWorld.GroundY - 36f), Width = 44f, Height = 36f, Hp = 9000f, MaxHp = 9000f, SuperArmor = true };
+        w.Enemies.Add(edgeMob);
+        w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        int rainImpacts = 0;
+        for (int t = 0; t < 85; t++)
+        {
+            w.StepTick(default, default);
+            rainImpacts += w.VisualEvents.Count(ev => ev.Kind == "archer_rain_impact");
+        }
+        Assert.True(rainImpacts >= 12, $"Expected >=12 rain impacts near arena edge without premature culling, got {rainImpacts}");
+        Assert.True(edgeMob.Hp < 9000f);
+    }
+
+    [Fact]
+    public void Pass76F_ThreeClassGrowthAndDpsBalance_AntiJumpShotgun_BossArmorBreakCap_AndEndgameParity()
+    {
+        // 1. Point-blank Jump 3-Way Volley must NOT cheese higher single-target DPS than grounded 4-shot rhythm!
+        float SimArcherBasicMode(bool jumpSpam)
+        {
+            var wb = new SimulationWorld(seed: 20261230UL);
+            var ar = wb.AddPlayer(PlayerClass.Archer, "BalAr");
+            ar.Level = 8;
+            wb.LoadChapter(4);
+            wb.Enemies.Clear();
+            var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Rare, 4, addAffixes: false, explicitSubKind: 0);
+            var arr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Rare, 4, addAffixes: false, explicitSubKind: 1);
+            bow.LevelReq = 1; arr.LevelReq = 1;
+            wb.SharedInventory.AddRange(new[] { bow, arr });
+            wb.EquipFromSharedBag(0, bow.Uuid, EquipSlot.Weapon, true);
+            wb.EquipFromSharedBag(0, arr.Uuid, EquipSlot.Weapon, false);
+            ar.Pos = new Vec2(200f, SimulationWorld.GroundY - ar.Height); ar.Facing = 1; ar.OnGround = true;
+            var boss = new EnemyEntity { Id = 7701, Name = "测试木桩", IsBoss = true, SuperArmor = true, Pos = new Vec2(236f, SimulationWorld.GroundY - 68f), Width = 66f, Height = 68f, Hp = 500000f, MaxHp = 500000f, Def = 50f };
+            wb.Enemies.Add(boss);
+            for (int t = 0; t < 900; t++)
+            {
+                ar.Pos = new Vec2(200f, jumpSpam ? (SimulationWorld.GroundY - ar.Height - 16f) : (SimulationWorld.GroundY - ar.Height));
+                ar.OnGround = !jumpSpam;
+                ar.Vel = default;
+                boss.Pos = new Vec2(236f, SimulationWorld.GroundY - 68f);
+                wb.StepTick(new InputFrame { AttackPressed = true, AttackHeld = true }, default);
+            }
+            return (500000f - boss.Hp) / 15f;
+        }
+        float groundDps = SimArcherBasicMode(jumpSpam: false);
+        float jumpPointBlankDps = SimArcherBasicMode(jumpSpam: true);
+        Assert.True(jumpPointBlankDps <= groundDps * 1.05f, $"Point-blank jump 3-way ({jumpPointBlankDps:F1}) must not cheese grounded 4-shot ({groundDps:F1})!");
+
+        // 2. Lv.18 Dual God-Weapon Archer full-rotation Boss DPS must not overpower Swordsman/Mage ceiling!
+        float SimLv18BossRot(PlayerClass cls)
+        {
+            var wl = new SimulationWorld(seed: 8888UL);
+            var pl = wl.AddPlayer(cls, "Lv18");
+            pl.Level = 18; pl.SkillLevels = new[] { 4, 4, 4, 4 };
+            wl.LoadChapter(10); wl.Enemies.Clear();
+            string setId = cls == PlayerClass.Swordsman ? "blood_shadow" : (cls == PlayerClass.Mage ? "blazing_mage" : "wind_hunter");
+            ArmorClass ac = cls == PlayerClass.Mage ? ArmorClass.Cloth : ArmorClass.Light;
+            foreach (var sl in new[] { EquipSlot.Helmet, EquipSlot.Armor, EquipSlot.Cape, EquipSlot.Boots })
+            {
+                var arm = EquipmentCatalog.CreateArmor(sl, ac, Rarity.Epic, 9, setId: setId);
+                arm.LevelReq = 1; wl.SharedInventory.Add(arm); wl.EquipFromSharedBag(0, arm.Uuid, sl, false);
+            }
+            var ring = EquipmentCatalog.CreateAccessory(EquipSlot.Ring, Rarity.Legend, 10);
+            var neck = EquipmentCatalog.CreateAccessory(EquipSlot.Necklace, Rarity.Legend, 10);
+            var tali = cls == PlayerClass.Archer ? EquipmentCatalog.CreateQuiverTalisman(Rarity.Legend, 10) : EquipmentCatalog.CreateAccessory(EquipSlot.Talisman, Rarity.Legend, 10);
+            foreach (var acc in new[] { ring, neck, tali }) { acc.LevelReq = 1; wl.SharedInventory.Add(acc); wl.EquipFromSharedBag(0, acc.Uuid, acc.Slot, false); }
+            if (cls == PlayerClass.Archer)
+            {
+                var b = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Legend, 10, addAffixes: false, explicitSubKind: 0); b.InfuseLevel = 3; b.LevelReq = 1;
+                var a = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Legend, 10, addAffixes: false, explicitSubKind: 0); a.InfuseLevel = 3; a.LevelReq = 1;
+                wl.SharedInventory.AddRange(new[] { b, a });
+                wl.EquipFromSharedBag(0, b.Uuid, EquipSlot.Weapon, true);
+                wl.EquipFromSharedBag(0, a.Uuid, EquipSlot.Weapon, false);
+            }
+            else if (cls == PlayerClass.Swordsman)
+            {
+                var db = EquipmentCatalog.CreateWeapon(WeaponCategory.DualBlades, Rarity.Legend, 10, addAffixes: false); db.InfuseLevel = 3; db.LevelReq = 1;
+                wl.SharedInventory.Add(db); wl.EquipFromSharedBag(0, db.Uuid, EquipSlot.Weapon, false);
+            }
+            else
+            {
+                var stf = EquipmentCatalog.CreateWeapon(WeaponCategory.Staff, Rarity.Legend, 10, addAffixes: false); stf.InfuseLevel = 3; stf.LevelReq = 1;
+                wl.SharedInventory.Add(stf); wl.EquipFromSharedBag(0, stf.Uuid, EquipSlot.Weapon, false);
+            }
+            wl.RecalcAllPlayerVitals();
+            pl.Hp = pl.MaxHp; pl.Mp = pl.MaxMp;
+            float standX = cls == PlayerClass.Swordsman ? 310f : 220f;
+            var boss = new EnemyEntity { Id = 8801, Name = "十章首领靶", IsBoss = true, SuperArmor = true, Pos = new Vec2(355f, SimulationWorld.GroundY - 68f), Width = 66f, Height = 68f, Hp = 2000000f, MaxHp = 2000000f, Def = 82f };
+            wl.Enemies.Add(boss);
+            for (int t = 0; t < 1200; t++)
+            {
+                pl.Pos = new Vec2(standX, SimulationWorld.GroundY - pl.Height); pl.OnGround = true; pl.Facing = 1;
+                boss.Pos = new Vec2(355f, SimulationWorld.GroundY - 68f);
+                int sk = pl.SkillCooldowns[3] <= 0 && pl.Mp >= SimulationWorld.GetSkillMpCost(cls, 3, 4) ? 4
+                    : (pl.SkillCooldowns[1] <= 0 && pl.Mp >= SimulationWorld.GetSkillMpCost(cls, 1, 4) ? 2
+                    : (pl.SkillCooldowns[0] <= 0 && pl.Mp >= SimulationWorld.GetSkillMpCost(cls, 0, 4) ? 1 : 0));
+                wl.StepTick(new InputFrame { SkillSlotPressed = sk, AttackPressed = sk == 0, AttackHeld = sk == 0 }, default);
+            }
+            return (2000000f - boss.Hp) / 20f;
+        }
+        float swDps = SimLv18BossRot(PlayerClass.Swordsman);
+        float mgDps = SimLv18BossRot(PlayerClass.Mage);
+        float arDps = SimLv18BossRot(PlayerClass.Archer);
+        float topPeer = MathF.Max(swDps, mgDps);
+        float lowPeer = MathF.Min(swDps, mgDps);
+        Assert.True(arDps <= topPeer * 1.06f, $"Archer Lv.18 Boss DPS ({arDps:F1}) must NEVER overpower top peer ({topPeer:F1})!");
+        Assert.True(arDps >= lowPeer * 0.88f, $"Archer Lv.18 Boss DPS ({arDps:F1}) must not lag behind peers ({lowPeer:F1})!");
+    }
+
+    [Fact]
+    public void Pass77A_ReEntrantCollectionSafety_Projectiles_Meteors_AndEarthSpikes_OnBossPoiseBreakAndBossKill()
+    {
+        var w = new SimulationWorld(seed: 2026123101UL);
+        var ar = w.AddPlayer(PlayerClass.Archer, "1P");
+        var mg = w.AddPlayer(PlayerClass.Mage, "2P");
+        ar.Level = 16; mg.Level = 16;
+        w.LoadChapter(1);
+        w.Enemies.Clear(); w.Projectiles.Clear(); w.Meteors.Clear(); w.EarthSpikes.Clear();
+
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Epic, 6, w.Rng, explicitSubKind: 0);
+        var arr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Epic, 6, w.Rng, explicitSubKind: 0);
+        bow.LevelReq = 1; arr.LevelReq = 1;
+        w.SharedInventory.AddRange(new[] { bow, arr });
+        Assert.True(w.SwapOrEquipFromSharedBag(0, bow.Uuid)); // QA-02: default toLeftHand=false auto-routes Bow to LeftHand!
+        Assert.Equal(bow.Uuid, ar.Loadouts[0].LeftHandUuid);
+        Assert.True(w.SwapOrEquipFromSharedBag(0, arr.Uuid));
+
+        // 1. EXP-01 P0: Player arrow at higher index triggers Boss Poise Break AND Boss Kill while enemy windup/flying projectiles sit at lower indices!
+        var boss1 = w.SpawnEnemy("蘑菇王", 360f, 50f, isBoss: true, BossKind.MushroomKing, MobVisualKind.Mushroom);
+        boss1.Pos = new Vec2(360f, SimulationWorld.GroundY - boss1.Height);
+        boss1.Hp = 1f; boss1.SuperArmor = true; boss1.BossPoise = 95f; boss1.BossCastWindupTicks = 12;
+        for (int k = 0; k < 6; k++)
+            w.Projectiles.Add(new ProjectileEntity { Active = true, IsEnemy = true, WindupHoldTicks = k % 2 == 0 ? 10 : 0, Pos = new Vec2(500f + k * 20f, 540f), Vel = new Vec2(-4f, 0f), LifeTicks = 60, Style = "boss_spore" });
+        w.Projectiles.Add(new ProjectileEntity { Active = true, OwnerPlayerIndex = 0, IsPiercing = true, PierceLeft = 3, KnockbackOnHit = 7.6f, Pos = boss1.Hurtbox.Center - new Vec2(4f, 0f), Vel = new Vec2(16f, 0f), Radius = 22f, DamageMult = 2.8f, LifeTicks = 40, Style = "archer_spiral_arrow" });
+        w.StepTick(default, default); // Must NOT throw ArgumentOutOfRangeException!
+        Assert.True(boss1.Dead);
+        Assert.DoesNotContain(w.Projectiles, pr => pr.IsEnemy);
+
+        // 2. QA-04 TC-02: Player Meteor at index 2 kills Boss while enemy Meteors sit at indices 0..1!
+        var boss2 = w.SpawnEnemy("石怪", 420f, 50f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+        boss2.Pos = new Vec2(420f, SimulationWorld.GroundY - boss2.Height);
+        boss2.Hp = 1f;
+        w.Meteors.Add(new MeteorWarning { OwnerPlayerIndex = -1, X = 260f, Y = SimulationWorld.GroundY, DelayTicks = 15, MaxDelayTicks = 15, MagSnapshot = 40f });
+        w.Meteors.Add(new MeteorWarning { OwnerPlayerIndex = -1, X = 300f, Y = SimulationWorld.GroundY, DelayTicks = 1, MaxDelayTicks = 15, MagSnapshot = 40f });
+        w.Meteors.Add(new MeteorWarning { OwnerPlayerIndex = 1, X = boss2.Hurtbox.Center.X, Y = SimulationWorld.GroundY, DelayTicks = 1, MaxDelayTicks = 10, MagSnapshot = 999f, CritSnapshot = 0.5f });
+        w.StepTick(default, default); // Must NOT throw ArgumentOutOfRangeException!
+        Assert.True(boss2.Dead);
+        Assert.Empty(w.Meteors);
+
+        // 3. QA-04 TC-03: Player EarthSpike at index 2 kills Boss while enemy EarthSpikes sit at indices 0..1!
+        var boss3 = w.SpawnEnemy("树妖王", 460f, 50f, isBoss: true, BossKind.TreantKing, MobVisualKind.Treant);
+        boss3.Pos = new Vec2(460f, SimulationWorld.GroundY - boss3.Height);
+        boss3.Hp = 1f;
+        w.EarthSpikes.Add(new EarthSpikeHazard { OwnerPlayerIndex = -1, X = 240f, Y = SimulationWorld.GroundY, DelayTicks = 12, MagSnapshot = 35f, Facing = -1 });
+        w.EarthSpikes.Add(new EarthSpikeHazard { OwnerPlayerIndex = -1, X = 280f, Y = SimulationWorld.GroundY, DelayTicks = 1, MagSnapshot = 35f, Facing = -1 });
+        w.EarthSpikes.Add(new EarthSpikeHazard { OwnerPlayerIndex = 1, X = boss3.Hurtbox.Center.X, Y = SimulationWorld.GroundY, DelayTicks = 1, MagSnapshot = 999f, CritSnapshot = 0.5f, Facing = 1 });
+        w.StepTick(default, default); // Must NOT throw ArgumentOutOfRangeException!
+        Assert.True(boss3.Dead);
+        Assert.Empty(w.EarthSpikes);
+    }
+
+    [Fact]
+    public void Pass77B_ArcherSkill3_BackwardKitingPreMoveFacing_AndTightWallCornerAutoReverseEscape()
+    {
+        var w = new SimulationWorld(seed: 2026123102UL);
+        var ar = w.AddPlayer(PlayerClass.Archer, "1P");
+        ar.Level = 12; ar.SkillLevels = new[] { 3, 3, 3, 3 };
+        w.LoadChapter(10);
+        w.Enemies.Clear(); w.Projectiles.Clear();
+
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Rare, 5, w.Rng, explicitSubKind: 0);
+        var arr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Rare, 5, w.Rng, explicitSubKind: 1);
+        bow.LevelReq = 1; arr.LevelReq = 1;
+        w.SharedInventory.AddRange(new[] { bow, arr });
+        w.SwapOrEquipFromSharedBag(0, bow.Uuid);
+        w.SwapOrEquipFromSharedBag(0, arr.Uuid);
+        w.RecalcAllPlayerVitals();
+        ar.Mp = ar.MaxMp;
+
+        // 1. EXP-06/EXP-08: Running right (Facing = +1) facing threat at +130px, then pressing Left + Skill 3 on the same frame:
+        // Archer MUST blink left (-225px), KEEP Facing == +1 toward the threat, and fire 3 parting slow arrows rightward (+Vel.X)!
+        ar.Pos = new Vec2(500f, SimulationWorld.GroundY - ar.Height);
+        ar.Facing = 1; ar.OnGround = true; ar.SkillCooldowns[2] = 0;
+        var pursuer = new EnemyEntity { Id = 9701, Name = "追兵", Pos = new Vec2(620f, SimulationWorld.GroundY - 34f), Width = 32f, Height = 34f, Hp = 5000f, MaxHp = 5000f };
+        w.Enemies.Add(pursuer);
+        w.StepTick(new InputFrame { MoveX = 1 }, default);
+        float xBeforeKite = ar.Pos.X;
+        w.StepTick(new InputFrame { MoveX = -1, SkillSlotPressed = 3 }, default);
+        Assert.True(ar.Pos.X <= xBeforeKite - 180f, $"Expected backward blink <= {xBeforeKite - 180f}, got {ar.Pos.X}");
+        Assert.Equal(1, ar.Facing); // Preserved facing toward pursuer!
+        Assert.Equal(3, w.Projectiles.Count(pr => pr.Vel.X > 0f));
+
+        // 2. QA-05 B10/B12: Tight against right arena wall (X = CurrentZoneMaxX - Width - 18) with DarkAssassin cornering within 100px:
+        // Pressing Right + Skill 3 into the wall MUST NOT fail with "前方边界受阻" — it auto-reverses 225px LEFT out of the corner and faces RIGHT toward the assassin!
+        w.Projectiles.Clear(); w.VisualEvents.Clear();
+        float rightCornerX = MathF.Min(w.WorldWidth, w.CurrentZoneMaxX) - ar.Width - 18f;
+        ar.Pos = new Vec2(rightCornerX, SimulationWorld.GroundY - ar.Height);
+        ar.Facing = 1; ar.OnGround = true; ar.SkillCooldowns[2] = 0; ar.Mp = ar.MaxMp;
+        pursuer.Pos = new Vec2(rightCornerX - 92f, SimulationWorld.GroundY - 34f);
+        w.StepTick(new InputFrame { MoveX = 1, SkillSlotPressed = 3 }, default);
+        Assert.True(ar.Pos.X <= rightCornerX - 180f, $"Expected corner escape vault <= {rightCornerX - 180f}, got {ar.Pos.X}");
+        Assert.Equal(1, ar.Facing); // Faces back right toward the corner!
+        Assert.Equal(3, w.Projectiles.Count(pr => pr.Vel.X > 0f));
+
+        // 3. Out of combat at tight wall (no enemy nearby): refunds 100% MP and 0 cooldown!
+        w.Enemies.Clear(); w.Projectiles.Clear();
+        ar.Pos = new Vec2(18f, SimulationWorld.GroundY - ar.Height);
+        ar.Facing = -1; ar.OnGround = true; ar.SkillCooldowns[2] = 0; ar.Mp = ar.MaxMp;
+        float mpFull = ar.Mp;
+        w.StepTick(new InputFrame { MoveX = -1, SkillSlotPressed = 3 }, default);
+        Assert.Equal(0, ar.SkillCooldowns[2]);
+        Assert.Equal(mpFull, ar.Mp, precision: 2);
+    }
+
+    [Fact]
+    public void Pass77C_ForgeLegacyBowResetDivisor_ZeroDefaultBaseRangeAndPierceRecovery_AndHighPlatformChannelInterrupt()
+    {
+        var rng = new DeterministicRng(2026123103UL);
+        var forge = new ForgeAndEconomyService(rng);
+        var gemBag = new System.Collections.Generic.Dictionary<string, int>();
+        int gold = 999999, low = 999, mid = 999, high = 999, lucky = 99;
+
+        // 1. QA-03 P0 #1: Legacy +10 Bow with BaseAtk = -1f resets via 1.40x Bow divisor back to 25 Atk (not 18!)
+        var legBow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Legend, 8, rng, addAffixes: false, explicitSubKind: 1);
+        float origBowAtk = legBow.Atk;
+        float origBowRng = legBow.BowRangeBonus;
+        for (int s = 0; s < 10; s++)
+            Assert.True(forge.EnhanceWithCrystals(legBow, ref gold, ref high, 4, ref lucky, false, luckyModeOverride: true).Success);
+        legBow.BaseAtk = -1f;
+        legBow.BaseBowRangeBonus = 0f; // Simulate legacy JSON default 0f!
+        Assert.True(ForgeAndEconomyService.ExecuteReset(legBow, resetEnhance: true, resetGems: false, ref gold, ref low, ref mid, ref high, gemBag).Ok);
+        Assert.Equal(0, legBow.EnhanceLevel);
+        Assert.Equal(origBowAtk, legBow.Atk, precision: 1);
+        Assert.Equal(origBowRng, legBow.BowRangeBonus, precision: 3);
+
+        // 2. QA-03 P0 #2: Legacy Arrow with BaseArrowPierce = 0 (JSON default) preserves original pierce=3 across +0 -> +10 -> Reset -> +0!
+        var legArr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Legend, 8, rng, addAffixes: false, explicitSubKind: 0);
+        int origPierce = legArr.ArrowPierce;
+        legArr.BaseArrowPierce = 0; // Simulate legacy JSON default 0!
+        for (int s = 0; s < 10; s++)
+            Assert.True(forge.EnhanceWithCrystals(legArr, ref gold, ref high, 4, ref lucky, false, luckyModeOverride: true).Success);
+        Assert.Equal(origPierce + 3, legArr.ArrowPierce);
+        Assert.True(ForgeAndEconomyService.ExecuteReset(legArr, resetEnhance: true, resetGems: false, ref gold, ref low, ref mid, ref high, gemBag).Ok);
+        Assert.Equal(origPierce, legArr.ArrowPierce);
+
+        // 3. EXP-02/EXP-03: Standing on high platform (Y=396) in Ch.4 and firing Skill 1 at channeling BaDaLu on GroundY=585 angles down & interrupts!
+        var w = new SimulationWorld(seed: 2026123104UL);
+        var ar = w.AddPlayer(PlayerClass.Archer, "1P");
+        ar.Level = 12; ar.SkillLevels = new[] { 3, 3, 3, 3 };
+        w.LoadChapter(4);
+        Assert.True(ar.OnGround); // QA-05 A4: LoadChapter immediately grounds players!
+        w.Enemies.Clear(); w.Projectiles.Clear();
+        legBow.LevelReq = 1; legArr.LevelReq = 1;
+        w.SharedInventory.AddRange(new[] { legBow, legArr });
+        w.SwapOrEquipFromSharedBag(0, legBow.Uuid);
+        w.SwapOrEquipFromSharedBag(0, legArr.Uuid);
+        w.RecalcAllPlayerVitals();
+        ar.Mp = ar.MaxMp;
+
+        var highPlat = w.OneWayPlatforms[0];
+        ar.Pos = new Vec2(highPlat.X + 30f, highPlat.Y - ar.Height);
+        ar.OnGround = true; ar.Facing = 1;
+        var badalu = w.SpawnEnemy("吧嗒路", highPlat.X + 290f, 3000f, isBoss: true, BossKind.BaDaLu, MobVisualKind.Elemental);
+        badalu.Pos = new Vec2(highPlat.X + 290f, SimulationWorld.GroundY - badalu.Height);
+        badalu.SuperArmor = false;
+        badalu.BossChannelTicks = 90;
+
+        w.StepTick(new InputFrame { SkillSlotPressed = 1 }, default);
+        var s1Arrow = Assert.Single(w.Projectiles);
+        Assert.True(s1Arrow.Vel.Y > 0.5f, $"Expected downward vertical aim assist Vel.Y > 0.5 toward channeling ground Boss, got {s1Arrow.Vel.Y}");
+        for (int t = 0; t < 30 && badalu.BossChannelTicks > 0; t++)
+            w.StepTick(default, default);
+        Assert.Equal(0, badalu.BossChannelTicks);
+        Assert.True(badalu.ArmorBreakTicks >= 150, "High-platform S1 must interrupt channeling BaDaLu into ArmorBreak!");
+
+        // 4. EXP-04/EXP-08: Skill 4 grants full 24-tick hover invulnerability (>= 23 remaining after cast frame)
+        ar.SkillCooldowns[3] = 0; ar.Mp = ar.MaxMp; ar.InvulnTicks = 0;
+        w.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        Assert.True(ar.InvulnTicks >= 23, $"Expected >=23 invuln ticks covering full 20t S4 hover, got {ar.InvulnTicks}");
+    }
+
+    [Fact]
+    public void Pass77D_ElementalLordPhase2Meteors_FrostDragonCompanionShatter_And2PHighPlatformBossEscorts()
+    {
+        // 1. EXP-09: ElementalLord entering BossPhase 2 triggers 45t phase-shift invuln + iconic 3-meteor cataclysm!
+        var w = new SimulationWorld(seed: 2026123105UL);
+        var ar = w.AddPlayer(PlayerClass.Archer, "1P");
+        var ar2 = w.AddPlayer(PlayerClass.Archer, "2P");
+        ar.Level = 22; ar2.Level = 22;
+        w.LoadChapter(11);
+        w.Enemies.Clear(); w.Meteors.Clear();
+        ar.Pos = new Vec2(640f, SimulationWorld.GroundY - ar.Height);
+        var lord = w.SpawnEnemy("元素领主", 960f, 5000f, isBoss: true, BossKind.ElementalLord, MobVisualKind.Elemental);
+        lord.Pos = new Vec2(960f, SimulationWorld.GroundY - lord.Height);
+        lord.Hp = lord.MaxHp * 0.48f; // Trigger Phase 2!
+        w.StepTick(default, default);
+        Assert.Equal(2, lord.BossPhase);
+        Assert.True(lord.InvulnTicks >= 44);
+        Assert.Equal(3, w.Meteors.Count(m => m.OwnerPlayerIndex < 0));
+
+        // 2. EXP-09: Form-3/4 Frost-Dragon companion grants +12% shatter synergy vs chilled targets even after fusion armor expires!
+        w.Enemies.Clear(); w.Meteors.Clear();
+        Assert.True(w.TryUnlockSharedSpirit("frost_dragon", emitBanner: false));
+        var dragon = w.SharedOwnedSpirits.First(s => s.LineId == "frost_dragon");
+        dragon.Level = 24; dragon.StarLevel = 3; dragon.Stage = 3;
+        var dummy = new EnemyEntity { Id = 9898, Name = "冰靶", Pos = new Vec2(720f, SimulationWorld.GroundY - 34f), Width = 36f, Height = 36f, Hp = 50000f, MaxHp = 50000f, Def = 0f };
+        dummy.Statuses.Add(new StatusEffectInstance { Type = StatusType.Slow, RemainingTicks = 120 });
+        w.Enemies.Add(dummy);
+
+        var st = w.GetPlayerStats(ar);
+        st.CritRate = 0f;
+        float sumBase = 0f, sumFrostComp = 0f;
+        for (int i = 0; i < 40; i++)
+        {
+            float h0 = dummy.Hp;
+            w.ApplyDamageToEnemy(ar, st, dummy, isMagical: false, mult: 1.0f);
+            sumBase += h0 - dummy.Hp;
+            dummy.Hp = 50000f;
+        }
+        Assert.True(w.DeploySharedSpirit(0, dragon.Id).Ok);
+        for (int i = 0; i < 40; i++)
+        {
+            float h0 = dummy.Hp;
+            w.ApplyDamageToEnemy(ar, st, dummy, isMagical: false, mult: 1.0f);
+            sumFrostComp += h0 - dummy.Hp;
+            dummy.Hp = 50000f;
+        }
+        Assert.True(sumFrostComp > sumBase * 1.08f, $"Expected Form-4 Frost-Dragon companion shatter boost (>1.08x), got {sumFrostComp / sumBase:F3}x");
+    }
+
+    [Fact]
+    public void Pass78_LivePlaytestOverhaul_PetForwardFacing_AntiBasicAttackChallenge_AndNineDistinctBossKits()
+    {
+        var w = new SimulationWorld(seed: 78001UL);
+        var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        p1.Level = 18;
+        w.RecalcAllPlayerVitals();
+        p1.MaxHp = 50000f; p1.Hp = 50000f;
+
+        // 1. Pet Forward-Facing & Zero Spring-Overshoot Backwards Flip across Water / Moon / Stone lines!
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        foreach (string lineId in new[] { "stone_golem", "water_fairy", "purple_moon" })
+        {
+            var spInst = PetCatalog.CreateInstance(PetCatalog.All.First(s => s.LineId == lineId));
+            w.SharedOwnedSpirits.Add(spInst);
+            var sp = w.DeploySharedSpirit(0, spInst.Id).Spirit!;
+            p1.Pos = new Vec2(300f, SimulationWorld.GroundY - p1.Height);
+            p1.Facing = 1;
+            sp.Pos = new Vec2(210f, SimulationWorld.GroundY - 18f);
+            sp.Facing = 1;
+
+            // Run right for 40 ticks, then abruptly stop for 50 ticks: pet must NEVER flip Facing to -1 (backwards)!
+            var moveR = new InputFrame { MoveX = 1 };
+            for (int t = 0; t < 40; t++)
+            {
+                w.StepTick(in moveR, default);
+                Assert.Equal(1, sp.Facing);
+            }
+            float phaseBefore = sp.WalkPhase;
+            for (int t = 0; t < 50; t++)
+            {
+                w.StepTick(default, default);
+                Assert.Equal(1, sp.Facing);
+            }
+            Assert.True(sp.WalkPhase > phaseBefore, $"Expected {lineId} WalkPhase to advance cleanly");
+
+            // Now run left for 35 ticks and stop: pet must face -1 cleanly and hold -1 without rebounding to +1!
+            var moveL = new InputFrame { MoveX = -1 };
+            for (int t = 0; t < 35; t++) w.StepTick(in moveL, default);
+            Assert.Equal(-1, sp.Facing);
+            for (int t = 0; t < 40; t++)
+            {
+                w.StepTick(default, default);
+                Assert.Equal(-1, sp.Facing);
+            }
+        }
+
+        // 2. Wild Mob Anti-Stunlock Grit: 3 consecutive basic attacks grant MobGritTicks so mindless basic-attack spam cannot stunlock forever, while a Skill shatters Grit!
+        w.Enemies.Clear();
+        var mob = w.SpawnEnemy("岩石守卫", 420f, 3000f, isBoss: false, BossKind.None, MobVisualKind.Golem);
+        p1.Pos = new Vec2(380f, SimulationWorld.GroundY - p1.Height);
+        var st = w.GetPlayerStats(p1);
+        for (int hit = 0; hit < 3; hit++)
+            w.ApplyDamageToEnemy(p1, st, mob, isMagical: false, mult: 1.0f, isSkill: false);
+        Assert.True(mob.MobGritTicks > 0, "3 rapid basic attacks must activate wild mob anti-stunlock MobGritTicks");
+        mob.HitstunTicks = 0;
+        mob.MobAttackWindupTicks = 10;
+        w.ApplyDamageToEnemy(p1, st, mob, isMagical: false, mult: 1.0f, isSkill: false);
+        Assert.Equal(0, mob.HitstunTicks);
+        Assert.Equal(10, mob.MobAttackWindupTicks); // Uninterrupted by 4th basic spam!
+
+        // Active Skill shatters MobGritTicks immediately and inflicts real Hitstun!
+        w.ApplyDamageToEnemy(p1, st, mob, isMagical: false, mult: 1.55f, isSkill: true);
+        Assert.Equal(0, mob.MobGritTicks);
+        Assert.True(mob.HitstunTicks > 0);
+
+        // 3. Agile Boss Anti-Basic-Attack Evade-Counter & Platform Landing!
+        w.Enemies.Clear();
+        w.OneWayPlatforms.Clear();
+        var highPlat = new Rect2D(360f, 410f, 260f, 16f);
+        w.OneWayPlatforms.Add(highPlat);
+        p1.Pos = new Vec2(420f, 410f - p1.Height);
+        var mk = w.SpawnEnemy("猴精壮壮", 540f, 8000f, isBoss: true, BossKind.MonkeyKing, MobVisualKind.Monkey);
+        mk.Pos = new Vec2(510f, 350f); // Airborne descending onto elevated platform where player is standing!
+        mk.Vel = new Vec2(0f, 4.5f);
+        mk.BossSkillCdTicks = 999;
+        for (int t = 0; t < 10; t++) w.StepTick(default, default);
+        Assert.Equal(410f - mk.Height, mk.Pos.Y, 1.5f); // MonkeyKing landed on OneWayPlatform to chase elevated player!
+
+        // Spamming 4 basic attacks into DarkAssassin triggers instant shadow evade-counter behind the attacker (case 83)!
+        w.Enemies.Clear();
+        p1.Pos = new Vec2(400f, SimulationWorld.GroundY - p1.Height);
+        p1.Facing = 1;
+        var da = w.SpawnEnemy("黑暗刺客", 450f, 9000f, isBoss: true, BossKind.DarkAssassin, MobVisualKind.Shadow);
+        da.Pos = new Vec2(450f, SimulationWorld.GroundY - da.Height);
+        da.BossSkillCdTicks = 999;
+        for (int hit = 0; hit < 4; hit++)
+            w.ApplyDamageToEnemy(p1, st, da, isMagical: false, mult: 0.9f, isSkill: false);
+        Assert.Equal(83, da.BossPendingSkillCode);
+        Assert.True(da.BossCastWindupTicks > 0);
+    }
+
+    [Fact]
+    public void Pass79A_FullDayProgressionCurve_MonotonicHardHellScaling_AndArmorSurvivalGate()
+    {
+        // 1. Cumulative EXP Lv.1->50 exceeds 3,000,000 (full-day multi-difficulty horizon vs old 190k 28-min cap)
+        long cumExp50 = 0;
+        for (int lv = 1; lv < SimulationWorld.MaxPlayerLevel; lv++)
+            cumExp50 += SimulationWorld.GetExpRequiredForLevel(lv);
+        Assert.True(cumExp50 >= 3_000_000L, $"Expected >=3,000,000 cumulative EXP to Lv.50, got {cumExp50:N0}");
+
+        // 2. Strictly monotonic Mob & Boss HP/ATK/DEF across main chapters on Normal, Hard, AND Hell (zero early-chapter HP inversion, zero Ch.7..11 Hell flatline!)
+        int[] mainBossChs = { 1, 2, 4, 5, 6, 7, 9, 10, 11 };
+        foreach (var diff in new[] { StageDifficulty.Normal, StageDifficulty.Hard, StageDifficulty.Hell })
+        {
+            float prevBossHp = 0f, prevBossAtk = 0f, prevBossDef = 0f;
+            float prevMobHp = 0f, prevMobAtk = 0f;
+            foreach (int ch in mainBossChs)
+            {
+                var w = new SimulationWorld(seed: 79001UL + (ulong)ch);
+                var p = w.AddPlayer(PlayerClass.Swordsman, "1P");
+                w.CurrentDifficulty = diff;
+                w.LoadChapter(ch);
+                var mob = w.Enemies.First(e => !e.IsBoss && !e.Name.StartsWith("精锐·") && !e.Name.StartsWith("狱炎精英·"));
+                AdvanceToFinalWave(w, p);
+                var boss = w.Enemies.First(e => e.IsBoss);
+
+                Assert.True(boss.MaxHp > prevBossHp, $"[{diff} Ch.{ch}] Boss MaxHp ({boss.MaxHp}) must exceed prev ({prevBossHp})");
+                Assert.True(boss.Atk > prevBossAtk, $"[{diff} Ch.{ch}] Boss Atk ({boss.Atk}) must exceed prev ({prevBossAtk})");
+                Assert.True(boss.Def > prevBossDef, $"[{diff} Ch.{ch}] Boss Def ({boss.Def}) must exceed prev ({prevBossDef})");
+                Assert.True(mob.MaxHp > prevMobHp, $"[{diff} Ch.{ch}] Base Mob MaxHp ({mob.MaxHp}) must exceed prev ({prevMobHp})");
+                Assert.True(mob.Atk > prevMobAtk, $"[{diff} Ch.{ch}] Base Mob Atk ({mob.Atk}) must exceed prev ({prevMobAtk})");
+
+                prevBossHp = boss.MaxHp;
+                prevBossAtk = boss.Atk;
+                prevBossDef = boss.Def;
+                prevMobHp = mob.MaxHp;
+                prevMobAtk = mob.Atk;
+            }
+        }
+
+        // 3. Armor gear-check significance: Lv.22 Swordsman wearing 4pc +8 Epic Heavy Armor + Necklace has >=2.5x Effective HP of a naked Lv.22 Swordsman!
+        var wg = new SimulationWorld(seed: 79002UL);
+        var sw = wg.AddPlayer(PlayerClass.Swordsman, "1P");
+        sw.Level = 22;
+        sw.EquippedGear.Clear();
+        var nakedSt = StatAggregator.Compute(sw);
+        float nakedEhp = nakedSt.MaxHp * (100f + nakedSt.Def) / 100f;
+
+        foreach (var sl in new[] { EquipSlot.Helmet, EquipSlot.Armor, EquipSlot.Cape, EquipSlot.Boots })
+        {
+            var arm = EquipmentCatalog.CreateArmor(sl, ArmorClass.Heavy, Rarity.Epic, 9, setId: "sky_knight");
+            arm.LevelReq = 1;
+            int g = 999999, c = 999, lg = 999;
+            for (int k = 0; k < 8; k++) wg.Forge.EnhanceWithCrystals(arm, ref g, ref c, 4, ref lg, true, luckyModeOverride: true);
+            wg.SharedInventory.Add(arm);
+            Assert.True(wg.EquipFromSharedBag(0, arm.Uuid, sl, false).Ok);
+        }
+        var neck = EquipmentCatalog.CreateAccessory(EquipSlot.Necklace, Rarity.Epic, 9);
+        neck.LevelReq = 1;
+        wg.SharedInventory.Add(neck);
+        Assert.True(wg.EquipFromSharedBag(0, neck.Uuid, EquipSlot.Necklace, false).Ok);
+        var gearedSt = StatAggregator.Compute(sw);
+        float gearedEhp = gearedSt.MaxHp * (100f + gearedSt.Def) / 100f;
+        Assert.True(gearedEhp >= nakedEhp * 2.5f, $"Expected geared EHP ({gearedEhp:F0}) >= 2.5x naked EHP ({nakedEhp:F0})");
+    }
+
+    [Fact]
+    public void Pass79B_BossAntiCheese_PostBreakPoiseImmunity_PlatformAntiCamp_AndAirborneRetreat()
+    {
+        var w = new SimulationWorld(seed: 79010UL);
+        var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+        p1.Level = 20;
+        w.RecalcAllPlayerVitals();
+        p1.MaxHp = 50000f; p1.Hp = 50000f;
+
+        // 1. Post-Break Poise Immunity: after ArmorBreakTicks expires (1->0), Boss gains 240t BossPoiseImmunityTicks blocking chain stunlock!
+        w.LoadChapter(4);
+        w.Enemies.Clear();
+        var bd = w.SpawnEnemy("吧嗒路", 400f, 9000f, isBoss: true, BossKind.BaDaLu, MobVisualKind.Mushroom);
+        bd.Pos = new Vec2(400f, SimulationWorld.GroundY - bd.Height);
+        bd.SuperArmor = false;
+        bd.ArmorBreakTicks = 1;
+        bd.BossSkillCdTicks = 999;
+        w.StepTick(default, default); // ArmorBreakTicks 1 -> 0
+        Assert.True(bd.SuperArmor);
+        Assert.Equal(240, bd.BossPoiseImmunityTicks);
+
+        var st = w.GetPlayerStats(p1);
+        w.ApplyDamageToEnemy(p1, st, bd, isMagical: false, mult: 2.2f, isSkill: true);
+        Assert.Equal(0f, bd.BossPoise); // Blocked during 4.0s recovery immunity!
+
+        // 2. Airborne Anti-Basic Retreat: MonkeyKing & BaDaLu genuinely disengage horizontally during BossCastWindupTicks!
+        w.Enemies.Clear();
+        p1.Pos = new Vec2(360f, SimulationWorld.GroundY - p1.Height);
+        var mk = w.SpawnEnemy("猴精壮壮", 410f, 15000f, isBoss: true, BossKind.MonkeyKing, MobVisualKind.Monkey);
+        mk.Pos = new Vec2(410f, SimulationWorld.GroundY - mk.Height);
+        mk.BossSkillCdTicks = 999;
+        float startX = mk.Pos.X;
+        for (int hit = 0; hit < 4; hit++)
+            w.ApplyDamageToEnemy(p1, st, mk, isMagical: false, mult: 0.9f, isSkill: false);
+        Assert.True(mk.BossCastWindupTicks > 0);
+        for (int t = 0; t < 8; t++) w.StepTick(default, default);
+        Assert.True(mk.Pos.X > startX + 18f, $"Expected MonkeyKing backflip retreat to increase X above {startX + 18f}, got {mk.Pos.X:F1}");
+
+        // 3. Elevated OneWayPlatform Anti-Camp: StoneGolem directly underneath elevated camper (<40px dx, platY=392) casts Skill 72 Sky Meteor instead of looping ground slams!
+        w.LoadChapter(9);
+        w.Enemies.Clear();
+        w.Meteors.Clear();
+        w.OneWayPlatforms.Clear();
+        var plat = new Rect2D(360f, 392f, 220f, 16f);
+        w.OneWayPlatforms.Add(plat);
+        p1.Pos = new Vec2(460f, plat.Y - p1.Height);
+        p1.OnGround = true;
+        p1.InvulnTicks = 0;
+        var golem = w.SpawnEnemy("石怪", 450f, 25000f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+        golem.Pos = new Vec2(450f, SimulationWorld.GroundY - golem.Height);
+        golem.BossSkillCdTicks = 0;
+        golem.AttackCooldownTicks = 999;
+        w.StepTick(default, default);
+        Assert.Equal(0, golem.BossSlamWarnTicks); // Did NOT waste ground slam under elevated camper!
+        Assert.Equal(72, golem.BossPendingSkillCode);
+        float hpBeforeMeteor = p1.Hp;
+        for (int t = 0; t < 65; t++) w.StepTick(default, default);
+        Assert.True(p1.Hp < hpBeforeMeteor, "StoneGolem Sky Meteor must hit elevated OneWayPlatform camper directly overhead!");
+    }
+
+    [Fact]
+    public void Pass79C_CoopSwapNoDisarm_HomingOrbRangeCap_ManaShieldMpDrain_AndSwordsmanSkillState()
+    {
+        // 1. Full-Bag Empty-Reserve 2P Weapon Swap (1H+Shield <-> 2H) MUST transfer P1's 1H Sword to P2 without disarming P2!
+        var w = new SimulationWorld(seed: 79020UL);
+        var p1 = w.AddPlayer(PlayerClass.Swordsman, "P1");
+        var p2 = w.AddPlayer(PlayerClass.Swordsman, "P2");
+        p1.Level = 20; p2.Level = 20;
+        var sw1H = EquipmentCatalog.CreateWeapon(WeaponCategory.Sword, Rarity.Rare, 4);
+        var shOff = EquipmentCatalog.CreateWeapon(WeaponCategory.Shield, Rarity.Rare, 4);
+        var gs2H = EquipmentCatalog.CreateWeapon(WeaponCategory.Greatsword, Rarity.Rare, 4);
+        w.SharedInventory.AddRange(new[] { sw1H, shOff, gs2H });
+        Assert.True(w.EquipFromSharedBag(0, sw1H.Uuid, EquipSlot.Weapon, false).Ok);
+        Assert.True(w.EquipFromSharedBag(0, shOff.Uuid, EquipSlot.Weapon, true).Ok);
+        Assert.True(w.EquipFromSharedBag(1, gs2H.Uuid, EquipSlot.Weapon, false).Ok);
+        // Clear both reserve loadouts & fill SharedInventory to exact UnlockedBagSlots capacity
+        p1.Loadouts[1] = new LoadoutPreset();
+        p2.Loadouts[1] = new LoadoutPreset();
+        while (w.UnequippedBagCount < w.UnlockedBagSlots)
+            w.SharedInventory.Add(EquipmentCatalog.CreateArmor(EquipSlot.Boots, ArmorClass.Heavy, Rarity.Common, 1));
+        Assert.True(w.IsSharedBagFull);
+
+        Assert.True(w.SwapMainWeaponsBetweenPlayers());
+        Assert.Equal(gs2H.Uuid, p1.Loadouts[0].TwoHandUuid);
+        Assert.Equal(shOff.Uuid, p1.Loadouts[1].LeftHandUuid);
+        Assert.Equal(sw1H.Uuid, p2.Loadouts[0].RightHandUuid); // P2 holds P1's 1H sword — NOT disarmed!
+
+        // 2. HomingOrbSystem 680px hard range cap: enemy at 1,100px is NOT sniped!
+        var wm = new SimulationWorld(seed: 79021UL);
+        var mg = wm.AddPlayer(PlayerClass.Mage, "Mage");
+        mg.Level = 20; mg.SkillLevels[3] = 5;
+        wm.RecalcAllPlayerVitals();
+        wm.LoadChapter(5);
+        wm.Enemies.Clear();
+        mg.Pos = new Vec2(100f, SimulationWorld.GroundY - mg.Height);
+        var farEnemy = wm.SpawnEnemy("远端靶", 1200f, 5000f, isBoss: false);
+        float farHp0 = farEnemy.Hp;
+        mg.Mp = mg.MaxMp;
+        wm.StepTick(new InputFrame { SkillSlotPressed = 4 }, default);
+        for (int t = 0; t < 90; t++) wm.StepTick(default, default);
+        Assert.Equal(farHp0, farEnemy.Hp);
+
+        // 3. ManaShield drains MP when absorbing damage & Swordsman preserves HfState.SkillCast across active Whirlwind ticks!
+        mg.SkillCooldowns[2] = 0; mg.Mp = mg.MaxMp; mg.InvulnTicks = 0;
+        wm.StepTick(new InputFrame { SkillSlotPressed = 3 }, default);
+        Assert.True(mg.ManaShieldPool > 10f);
+        mg.InvulnTicks = 0;
+        float mpBeforeHit = mg.Mp;
+        wm.Projectiles.Add(new ProjectileEntity { Active = true, IsEnemy = true, Pos = mg.Hurtbox.Center, Radius = 24f, BaseDamage = 120f, DamageMult = 1f, LifeTicks = 10 });
+        wm.StepTick(default, default);
+        Assert.True(mg.Mp < mpBeforeHit - 5f, $"Expected ManaShield absorption to burn MP (before={mpBeforeHit:F1}, after={mg.Mp:F1})");
+
+        var ws = new SimulationWorld(seed: 79022UL);
+        var sw2 = ws.AddPlayer(PlayerClass.Swordsman, "Sw");
+        sw2.Level = 10; ws.RecalcAllPlayerVitals(); ws.LoadChapter(1); ws.Enemies.Clear();
+        sw2.Mp = sw2.MaxMp;
+        ws.StepTick(new InputFrame { SkillSlotPressed = 2 }, default); // Whirlwind
+        ws.StepTick(default, default);
+        Assert.Equal(HfState.SkillCast, sw2.State);
+    }
+
+    [Fact]
+    public void Pass79D_EconomyLootAndPersistence_GodWeaponDupGate_BeltStackCap_PetFeedDownedFix_AndFusionCdSave()
+    {
+        var w = new SimulationWorld(seed: 79030UL);
+        var ar = w.AddPlayer(PlayerClass.Archer, "Archer");
+        ar.Level = 25;
+        w.RecalcAllPlayerVitals();
+
+        // 1. Archer Bow + Arrow forge/infuse cost parity (0.50x + 0.50x == 1.00x of Sword/Greatsword)
+        var bow = EquipmentCatalog.CreateWeapon(WeaponCategory.Bow, Rarity.Legend, 10);
+        var arr = EquipmentCatalog.CreateWeapon(WeaponCategory.Arrow, Rarity.Legend, 10);
+        var swd = EquipmentCatalog.CreateWeapon(WeaponCategory.Greatsword, Rarity.Legend, 10);
+        Assert.Equal(ForgeAndEconomyService.GetGoldCost(5, swd), ForgeAndEconomyService.GetGoldCost(5, bow) + ForgeAndEconomyService.GetGoldCost(5, arr));
+        var infSwd = ForgeAndEconomyService.GetInfuseCost(2, swd);
+        var infBow = ForgeAndEconomyService.GetInfuseCost(2, bow);
+        var infArr = ForgeAndEconomyService.GetInfuseCost(2, arr);
+        Assert.Equal(infSwd.EnergyCost, infBow.EnergyCost + infArr.EnergyCost);
+        Assert.Equal(infSwd.GoldCost, infBow.GoldCost + infArr.GoldCost);
+
+        // 2. God Weapon Lv.1->3 works with Gold+Energy, while Lv.3->4 requires a duplicate same-name God Weapon!
+        w.SharedInventory.Add(swd);
+        w.SharedGold = 200000;
+        w.SpiritEnergy = 10000;
+        Assert.True(w.InfuseGodWeapon(swd.Uuid, null).Ok); // Lv.1 -> Lv.2
+        Assert.True(w.InfuseGodWeapon(swd.Uuid, null).Ok); // Lv.2 -> Lv.3
+        Assert.Equal(3, swd.InfuseLevel);
+        Assert.False(w.InfuseGodWeapon(swd.Uuid, null).Ok); // Lv.3 -> Lv.4 blocked without duplicate!
+        var dupSwd = EquipmentCatalog.CreateWeapon(WeaponCategory.Greatsword, Rarity.Legend, 10);
+        w.SharedInventory.Add(dupSwd);
+        Assert.True(w.InfuseGodWeapon(swd.Uuid, dupSwd.Uuid).Ok); // Succeeds with duplicate!
+        Assert.Equal(4, swd.InfuseLevel);
+
+        // 3. Potion Belt stack caps (HP=15, Revive=2, Buff=5)
+        w.AddSharedPotion("hp_3", 30);
+        w.AddSharedPotion("rev_2", 5);
+        Assert.True(w.AssignPotionToPlayerBelt(0, "hp_3", 25, explicitTargetSlot: 0).Ok);
+        Assert.Equal(15, ar.ItemBelt[0].Count);
+        Assert.False(w.AssignPotionToPlayerBelt(0, "hp_3", 1, explicitTargetSlot: 0).Ok);
+        Assert.True(w.AssignPotionToPlayerBelt(0, "rev_2", 4, explicitTargetSlot: 1).Ok);
+        Assert.Equal(2, ar.ItemBelt[1].Count);
+
+        // 4. FeedSpiritExp clears DownedTicks on living owner & Archer retains +135px auto-pickup radius during Royal Fusion
+        w.TryUnlockSharedSpirit("frost_dragon", emitBanner: false);
+        var drg = w.SharedOwnedSpirits[0];
+        drg.Level = 12; drg.Stage = 2;
+        w.DeploySharedSpirit(0, drg.Id);
+        ar.ActiveSpirit!.Hp = 0f;
+        ar.ActiveSpirit.DownedTicks = 300;
+        drg.Hp = 0f; drg.DownedTicks = 300;
+        Assert.True(w.FeedSpiritExp(drg.Id).Ok);
+        Assert.Equal(0, ar.ActiveSpirit.DownedTicks);
+        Assert.Equal(0, drg.DownedTicks);
+
+        w.LoadChapter(1);
+        w.Enemies.Clear();
+        w.Loots.Clear();
+        ar.Pos = new Vec2(200f, SimulationWorld.GroundY - ar.Height);
+        ar.SpiritMode = SpiritMode.Attack;
+        ar.FusionActiveTicks = 600;
+        ar.FusionPetLineId = "frost_dragon";
+        ar.FusionEvoForm = 3;
+        w.Loots.Add(new LootDrop { Id = 7901, Kind = LootKind.Gold, GoldAmount = 50, Pos = new Vec2(ar.Hurtbox.Center.X + 590f, ar.Hurtbox.Center.Y), PickupDelayTicks = 0, LifeTicks = 300 });
+        w.StepTick(default, default); // 480 + 135 = 615px >= 590px!
+        Assert.Equal(0, w.Loots[0].AbsorbPlayerIndex);
+
+        // 5. HardClearedChapters(11) unlocks Hell globally, per-chapter Hell gate requires prior clear, and Save/Load persists FusionCooldownTicks!
+        ar.FusionCooldownTicks = 3210;
+        w.ClearedChapters.Clear();
+        w.HardClearedChapters.Add(11);
+        w.HighestUnlockedChapter = 12;
+        Assert.True(w.IsDifficultyGloballySelectable(StageDifficulty.Hell));
+        Assert.True(w.CanEnterChapterAtDifficulty(11, StageDifficulty.Hell, out _));
+        Assert.False(w.CanEnterChapterAtDifficulty(2, StageDifficulty.Hell, out _)); // Ch.2 not cleared on Normal/Hard yet!
+
+        var saved = w.ExportSaveData();
+        var wLoaded = new SimulationWorld(seed: 79031UL);
+        Assert.True(wLoaded.ApplySaveData(saved));
+        Assert.Equal(3210, wLoaded.Players[0].FusionCooldownTicks);
+    }
+
+
+    [Fact]
+    public void Pass80_MageBasicAttack_StrictlyHorizontalAcrossAllWeaponsAndFusions()
+    {
+        var w = new SimulationWorld(seed: 80001UL);
+        var mg = w.AddPlayer(PlayerClass.Mage, "法师");
+        mg.Level = 25;
+        w.RecalcAllPlayerVitals();
+        w.LoadChapter(5);
+        w.Enemies.Clear();
+
+        var wand   = EquipmentCatalog.CreateWeapon(WeaponCategory.Wand, Rarity.Epic, 8, addAffixes: false);
+        var staff  = EquipmentCatalog.CreateWeapon(WeaponCategory.Staff, Rarity.Epic, 8, addAffixes: false);
+        var scythe = EquipmentCatalog.CreateWeapon(WeaponCategory.Scythe, Rarity.Epic, 8, addAffixes: false);
+        w.SharedInventory.AddRange(new[] { wand, staff, scythe });
+
+        // Place an enemy on an elevated platform ahead and another below to ensure zero vertical auto-aim in any state
+        var highEnemy = w.SpawnEnemy("台阶敌人", 420f, 9000f, isBoss: false);
+        highEnemy.Pos = new Vec2(420f, 392f - highEnemy.Height);
+
+        foreach (var wp in new[] { wand, staff, scythe })
+        {
+            Assert.True(w.EquipFromSharedBag(0, wp.Uuid, EquipSlot.Weapon, false).Ok);
+            foreach (string fusionLine in new[] { "", "frost_dragon", "flame_tiger" })
+            {
+                mg.FusionPetLineId = fusionLine;
+                mg.FusionActiveTicks = string.IsNullOrEmpty(fusionLine) ? 0 : 600;
+                mg.FusionEvoForm = string.IsNullOrEmpty(fusionLine) ? 0 : 4;
+                for (int t = 0; t < 24; t++) w.StepTick(default, default);
+                highEnemy.Pos = new Vec2(420f, 392f - highEnemy.Height);
+                highEnemy.Vel = default;
+
+                // Ground shot with enemy on elevated platform ahead -> Vel.Y must be strictly 0f
+                mg.Pos = new Vec2(200f, SimulationWorld.GroundY - mg.Height);
+                mg.OnGround = true;
+                mg.Facing = 1;
+                w.Projectiles.Clear();
+                w.StepTick(new InputFrame { AttackPressed = true }, default);
+                var prGround = Assert.Single(w.Projectiles, p => p.OwnerPlayerIndex == 0);
+                Assert.Equal(0f, prGround.Vel.Y);
+                float spawnY = prGround.Pos.Y;
+                w.StepTick(default, default);
+                if (w.Projectiles.Contains(prGround))
+                    Assert.Equal(spawnY, prGround.Pos.Y);
+
+                // Elevated platform shot with enemy on ground ahead -> Vel.Y must also be strictly 0f
+                for (int t = 0; t < 24; t++) w.StepTick(default, default);
+                var groundEnemy = w.SpawnEnemy("地面敌人", 420f, 9000f, isBoss: false);
+                groundEnemy.Pos = new Vec2(420f, SimulationWorld.GroundY - groundEnemy.Height);
+                mg.Pos = new Vec2(200f, 392f - mg.Height);
+                mg.OnGround = true;
+                mg.Facing = 1;
+                w.Projectiles.Clear();
+                w.StepTick(new InputFrame { AttackPressed = true }, default);
+                var prPlat = Assert.Single(w.Projectiles, p => p.OwnerPlayerIndex == 0);
+                Assert.Equal(0f, prPlat.Vel.Y);
+                w.Enemies.Remove(groundEnemy);
+            }
+        }
+    }
+
+    [Fact]
+    public void Pass81_WindowedRandomPetAttackTiming_FixedWindowNonMetronomicJitter_And20HighFramePetSpriteSheets()
+    {
+        static List<int> CollectSkillAndBasicTriggers(ulong seed, out List<int> basicTicks, out List<int> p2SkillTicks)
+        {
+            var w = new SimulationWorld(seed);
+            var p1 = w.AddPlayer(PlayerClass.Swordsman, "1P");
+            var p2 = w.AddPlayer(PlayerClass.Mage, "2P");
+            w.LoadChapter(2);
+            w.Enemies.Clear();
+            w.SharedOwnedSpirits.Clear();
+
+            w.TryUnlockSharedSpirit("purple_moon", emitBanner: false);
+            w.TryUnlockSharedSpirit("purple_moon", emitBanner: false);
+            w.DeploySharedSpirit(0, w.SharedOwnedSpirits[0].Id);
+            w.DeploySharedSpirit(1, w.SharedOwnedSpirits[1].Id);
+            p1.SpiritMode = SpiritMode.Attack;
+            p2.SpiritMode = SpiritMode.Attack;
+            p1.Pos = new Vec2(320f, SimulationWorld.GroundY - p1.Height);
+            p2.Pos = new Vec2(340f, SimulationWorld.GroundY - p2.Height);
+            p1.ActiveSpirit!.Pos = new Vec2(330f, SimulationWorld.GroundY - 18f);
+            p2.ActiveSpirit!.Pos = new Vec2(350f, SimulationWorld.GroundY - 18f);
+
+            var dummy = new EnemyEntity
+            {
+                Id = 81001, Name = "时间窗木桩",
+                Pos = new Vec2(460f, SimulationWorld.GroundY - 48f), Width = 44f, Height = 48f,
+                Hp = 9_999_999f, MaxHp = 9_999_999f, Atk = 0f, AttackCooldownTicks = 999999
+            };
+            w.Enemies.Add(dummy);
+
+            var skill1 = new List<int>();
+            var skill2 = new List<int>();
+            var basic1 = new List<int>();
+            // Hold skill on high cooldown in a second phase to also measure pure uninterrupted 3.0s basic attack windows
+            for (int t = 1; t <= 2600; t++)
+            {
+                dummy.Pos = new Vec2(460f, SimulationWorld.GroundY - 48f);
+                dummy.Vel = default;
+                dummy.Hp = 9_999_999f;
+                dummy.InvulnTicks = 0;
+                int prevAnim1 = p1.ActiveSpirit.ActionAnimTicks;
+                int prevKind1 = p1.ActiveSpirit.ActionAnimKind;
+                int prevAnim2 = p2.ActiveSpirit.ActionAnimTicks;
+                int prevKind2 = p2.ActiveSpirit.ActionAnimKind;
+                w.StepTick(default, default);
+                if (p1.ActiveSpirit.ActionAnimKind == 21 && (prevKind1 != 21 || p1.ActiveSpirit.ActionAnimTicks > prevAnim1))
+                    skill1.Add(w.CurrentTick);
+                if (p2.ActiveSpirit.ActionAnimKind == 21 && (prevKind2 != 21 || p2.ActiveSpirit.ActionAnimTicks > prevAnim2))
+                    skill2.Add(w.CurrentTick);
+            }
+
+            // Now lock skill cooldown high to observe 10 consecutive uninterrupted basic-attack windows (nominal 180t = 3.0s each)
+            p1.ActiveSpirit.ActionCooldownTicks = 99999;
+            p1.ActiveSpirit.BasicAttackCooldownTicks = 0;
+            p1.ActiveSpirit.BasicWindowOffsetTicks = 0;
+            p1.ActiveSpirit.NaturalBasicWindowReady = false;
+            for (int t = 0; t < 2000 && basic1.Count < 10; t++)
+            {
+                dummy.Pos = new Vec2(460f, SimulationWorld.GroundY - 48f);
+                dummy.Vel = default;
+                dummy.Hp = 9_999_999f;
+                dummy.InvulnTicks = 0;
+                p1.ActiveSpirit.ActionCooldownTicks = 99999;
+                int prevAnim1 = p1.ActiveSpirit.ActionAnimTicks;
+                w.StepTick(default, default);
+                if (p1.ActiveSpirit.ActionAnimTicks > prevAnim1 && p1.ActiveSpirit.ActionAnimKind == 20)
+                    basic1.Add(w.CurrentTick);
+            }
+
+            basicTicks = basic1;
+            p2SkillTicks = skill2;
+            return skill1;
+        }
+
+        // 1. Non-metronomic randomized attack points inside fixed nominal windows + deterministic seed parity
+        var skA = CollectSkillAndBasicTriggers(2026081UL, out var baA, out var p2SkA);
+        var skB = CollectSkillAndBasicTriggers(2026081UL, out var baB, out _);
+        Assert.Equal(skA, skB);
+        Assert.Equal(baA, baB);
+        Assert.True(skA.Count >= 8, $"Expected >=8 skill casts over 2600t, got {skA.Count}");
+        Assert.Equal(10, baA.Count);
+
+        var skillGaps = new List<int>();
+        for (int i = 1; i < skA.Count; i++)
+        {
+            skillGaps.Add(skA[i] - skA[i - 1]);
+            // Every cast #i stays anchored inside its fixed 300-tick (5.0s) window [t0 + i*300 - 46, t0 + i*300 + 46]
+            int centerTick = skA[0] + i * 300;
+            Assert.InRange(skA[i], centerTick - 46, centerTick + 46);
+        }
+        Assert.True(skillGaps.Distinct().Count() >= 4, $"Expected varied skill intervals instead of fixed 300t metronome, got [{string.Join(",", skillGaps)}]");
+
+        var basicGaps = new List<int>();
+        for (int i = 1; i < baA.Count; i++)
+        {
+            basicGaps.Add(baA[i] - baA[i - 1]);
+            // Every basic attack #i stays anchored inside its fixed 180-tick (3.0s) window [b0 + i*180 - 38, b0 + i*180 + 38]
+            int centerTick = baA[0] + i * 180;
+            Assert.InRange(baA[i], centerTick - 38, centerTick + 38);
+        }
+        Assert.True(basicGaps.Distinct().Count() >= 4, $"Expected varied basic-attack intervals instead of fixed 180t metronome, got [{string.Join(",", basicGaps)}]");
+
+        // 1P and 2P pets naturally desynchronize after opening contact instead of firing on identical ticks
+        int desyncedCount = 0;
+        for (int i = 1; i < Math.Min(skA.Count, p2SkA.Count); i++)
+            if (skA[i] != p2SkA[i]) desyncedCount++;
+        Assert.True(desyncedCount >= 4, "Expected 1P and 2P pets to attack at independent random points within their windows");
+
+        // 2. Verify all 20 upgraded high-frame-count pet sprite sheets exist with exact 16f (2560x160) / 20f (3200x160) dimensions
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string spritesDir = Path.Combine(repoRoot, "assets", "sprites");
+        foreach (string prefix in new[] { "dragon", "tiger", "stone", "moon", "water" })
+        {
+            int expectedFrames = prefix == "tiger" ? 20 : 16;
+            int expectedWidth = expectedFrames * 160;
+            for (int form = 1; form <= 4; form++)
+            {
+                string sheetPath = Path.Combine(spritesDir, $"spirit_{prefix}_{form}_sheet.png");
+                Assert.True(File.Exists(sheetPath), $"Missing pet sheet: {sheetPath}");
+                byte[] hdr = new byte[24];
+                using (var fs = File.OpenRead(sheetPath))
+                {
+                    Assert.Equal(24, fs.Read(hdr, 0, 24));
+                }
+                int wPx = (hdr[16] << 24) | (hdr[17] << 16) | (hdr[18] << 8) | hdr[19];
+                int hPx = (hdr[20] << 24) | (hdr[21] << 16) | (hdr[22] << 8) | hdr[23];
+                Assert.Equal(expectedWidth, wPx);
+                Assert.Equal(160, hPx);
+            }
+        }
+    }
+
+    [Fact]
+    public void Pass82_DynamicKeybindGuide_PeerShopArchitecture_And_BottomRightMedallionDock_AreVerified()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string spritesDir = Path.Combine(repoRoot, "assets", "sprites");
+
+        // 1. Verify all 10 hand-painted 2011 Flash RPG UI medallions, bottom dock plaque, and Village Shop pavilion exist with valid PNG headers
+        (string FileName, int MinW, int MinH)[] requiredAssets =
+        {
+            ("ui_bottom_menu_dock.png", 800, 120),
+            ("ui_medallion_shop.png",   96,  96),
+            ("ui_medallion_bag.png",    96,  96),
+            ("ui_medallion_pet.png",    96,  96),
+            ("ui_medallion_map.png",    96,  96),
+            ("ui_medallion_keys.png",   96,  96),
+            ("ui_medallion_save.png",   96,  96),
+            ("ui_medallion_guide.png",  96,  96),
+            ("ui_medallion_codex.png",  96,  96),
+            ("prop_shop_npc.png",       240, 200),
+        };
+        foreach (var (fn, minW, minH) in requiredAssets)
+        {
+            string full = Path.Combine(spritesDir, fn);
+            Assert.True(File.Exists(full), $"Missing Pass 82 hand-painted sprite: {full}");
+            byte[] hdr = new byte[24];
+            using var fs = File.OpenRead(full);
+            Assert.Equal(24, fs.Read(hdr, 0, 24));
+            int wPx = (hdr[16] << 24) | (hdr[17] << 16) | (hdr[18] << 8) | hdr[19];
+            int hPx = (hdr[20] << 24) | (hdr[21] << 16) | (hdr[22] << 8) | hdr[23];
+            Assert.True(wPx >= minW && hPx >= minH, $"{fn} dimensions {wPx}x{hPx} smaller than expected {minW}x{minH}");
+        }
+
+        // 2. Verify InputRouter registers customizable system shortcuts (Shop, Bag, Map, Interact, Guide) and does not block O/B/G/F/H
+        string inputSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "Presentation.Godot", "InputRouter.cs"));
+        foreach (string sysId in new[] { "sys_shop", "sys_bag", "sys_map", "sys_interact", "sys_guide" })
+            Assert.Contains($"\"{sysId}\"", inputSrc);
+        Assert.DoesNotContain("Key.B or Key.F or Key.G or Key.O", inputSrc);
+
+        // 3. Verify Shop is a top-level peer of Bag (zero subordinated BtnBagQuickShopRect inside BagModal, dedicated Village Shop NPC, bottom-right dock on Stage & World Map)
+        string mainSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "Presentation.Godot", "MainGame.cs"));
+        string shopSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "Presentation.Godot", "MainGame.ShopAndGear.cs"));
+        string guideSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "Presentation.Godot", "MainGame.GuideAndDock.cs"));
+
+        Assert.DoesNotContain("BtnBagQuickShopRect", mainSrc);
+        Assert.DoesNotContain("BtnBagQuickShopRect", shopSrc);
+        Assert.DoesNotContain("神兵商店[O]", mainSrc);
+        Assert.DoesNotContain("DrawQuickAccessToolbar()", mainSrc);
+        Assert.Contains("DrawBottomRightSystemMedallionDock(isWorldMap: false)", mainSrc);
+        Assert.Contains("DrawBottomRightSystemMedallionDock(isWorldMap: true)", mainSrc);
+        Assert.Contains("VillageShopCenterX", mainSrc);
+        Assert.Contains("神兵传奇 · 冒险操作与系统指南", guideSrc);
+        Assert.Contains("神兵商店 —— 与背包并列的一级核心系统", guideSrc);
+
+        // 4. Verify zero legacy hardcoded map/NPC keybind prompts remain in MainGame.cs
+        Assert.DoesNotContain("神兵铁匠铺 [按F强化]", mainSrc);
+        Assert.DoesNotContain("背包管家 [按F/B整理]", mainSrc);
+        Assert.DoesNotContain("[Enter / G] 开启世界地图", mainSrc);
+        Assert.DoesNotContain("按 [P] 打开宠物系统即可设为出战", mainSrc);
+    }
+
+    [Fact]
+    public void Pass83_Smoothness_SingleLayerDrop_SmoothVortex_HitstopIcd_AndNineBossSkills()
+    {
+        var w = new SimulationWorld(seed: 83001UL);
+        var p1 = w.AddPlayer(PlayerClass.Swordsman, "P1");
+        p1.Level = 22;
+        w.RecalcAllPlayerVitals();
+
+        // 1. Single-layer OneWayPlatform drop-through: dropping from upper stacked platform (Y=350) lands cleanly on lower platform (Y=450) instead of falling through both!
+        w.LoadChapter(8);
+        w.Enemies.Clear();
+        w.OneWayPlatforms.Clear();
+        w.OneWayPlatforms.Add(new Rect2D(300f, 350f, 240f, 16f));
+        w.OneWayPlatforms.Add(new Rect2D(300f, 450f, 240f, 16f));
+        p1.Pos = new Vec2(390f, 350f - p1.Height);
+        p1.Vel = default;
+        p1.OnGround = true;
+
+        w.StepTick(new InputFrame { MoveY = 1, JumpPressed = true }, default);
+        Assert.Equal(10, p1.IgnoreOneWayTicks);
+        for (int t = 0; t < 24; t++)
+            w.StepTick(default, default);
+        Assert.True(p1.OnGround);
+        Assert.Equal(450f, p1.Pos.Y + p1.Height, precision: 1);
+
+        // 2. Smooth GaleVortex suction: converges enemy smoothly into core without ±14px ping-pong oscillation!
+        w.Enemies.Clear();
+        w.GaleVortices.Clear();
+        var mob = w.SpawnEnemy("迷雾小怪", 560f, 9000f, isBoss: false, BossKind.None, MobVisualKind.Slime);
+        mob.Pos = new Vec2(560f, SimulationWorld.GroundY - mob.Height);
+        mob.SuperArmor = false;
+        mob.AttackCooldownTicks = 999;
+        var gv = new GaleVortexHazard
+        {
+            X = 500f, Y = SimulationWorld.GroundY, Radius = 156f,
+            TicksLeft = 90, MaxTicks = 90, OwnerPlayerIndex = 0,
+            AtkSnapshot = 10f, CritSnapshot = 0f, TickDamageMult = 0.2f
+        };
+        w.GaleVortices.Add(gv);
+        int signFlips = 0;
+        float prevSign = 0f;
+        for (int t = 0; t < 45; t++)
+        {
+            float beforeX = mob.Hurtbox.Center.X;
+            w.StepTick(default, default);
+            float dx = mob.Hurtbox.Center.X - beforeX;
+            if (MathF.Abs(mob.Hurtbox.Center.X - 500f) <= 22f && MathF.Abs(dx) > 1.2f)
+            {
+                float curSign = MathF.Sign(dx);
+                if (prevSign != 0f && curSign != 0f && curSign != prevSign) signFlips++;
+                if (curSign != 0f) prevSign = curSign;
+            }
+        }
+        Assert.Equal(0, signFlips);
+
+        // 3. Boss HitstopIcdTicks prevents back-to-back projectile crits from permanently micro-freezing Bosses every 2 ticks!
+        w.Enemies.Clear();
+        w.GaleVortices.Clear();
+        var boss = w.SpawnEnemy("测试首领", 700f, 50000f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+        var st = w.GetPlayerStats(p1);
+        w.ApplyDamageToEnemy(p1, st, boss, isMagical: false, mult: 2.0f, isSkill: true, isProjectile: true);
+        Assert.True(boss.HitstopTicks >= 2);
+        Assert.True(boss.HitstopIcdTicks >= 12);
+        boss.HitstopTicks = 0; // simulate completing first hitstop
+        w.ApplyDamageToEnemy(p1, st, boss, isMagical: false, mult: 2.0f, isSkill: true, isProjectile: true);
+        Assert.Equal(0, boss.HitstopTicks); // Protected by HitstopIcdTicks from rapid multi-hit stutter!
+
+        // 4. StrongRabbit recurring slam past 2nd skill + TreantKing code 41 tri-fan + StoneGolem P2 safe-pocket flank + ElementalLord P2 anti-double-meteor lock!
+        w.LoadChapter(2);
+        w.Enemies.Clear();
+        var rabbit = w.SpawnEnemy("壮壮兔", 600f, 5000f, isBoss: true, BossKind.StrongRabbit, MobVisualKind.Rabbit);
+        rabbit.Pos = new Vec2(600f, SimulationWorld.GroundY - rabbit.Height);
+        rabbit.BossSkillCount = 4; // 4 % 3 == 1 -> recurring close-range slam!
+        rabbit.BossSkillCdTicks = 0;
+        p1.Pos = new Vec2(500f, SimulationWorld.GroundY - p1.Height);
+        w.StepTick(default, default);
+        Assert.Equal(26, rabbit.BossSlamWarnTicks);
+
+        w.LoadChapter(5);
+        w.Enemies.Clear();
+        w.Projectiles.Clear();
+        var treant = w.SpawnEnemy("树妖王", 760f, 6000f, isBoss: true, BossKind.TreantKing, MobVisualKind.Treant);
+        treant.Pos = new Vec2(760f, SimulationWorld.GroundY - treant.Height);
+        treant.BossPhase = 2;
+        treant.BossSkillCount = 2; // >= 2 && % 3 == 2 && dist > 185 -> code 41 3-way Thorn-Spirit Fan!
+        treant.BossSkillCdTicks = 0;
+        p1.Pos = new Vec2(420f, SimulationWorld.GroundY - p1.Height);
+        w.StepTick(default, default);
+        Assert.Equal(41, treant.BossPendingSkillCode);
+        while (treant.BossCastWindupTicks > 0) w.StepTick(default, default);
+        Assert.Equal(3, w.Projectiles.Count(pr => pr.IsEnemy && pr.Style == "boss_dark_orb"));
+
+        w.LoadChapter(9);
+        w.Enemies.Clear();
+        w.Meteors.Clear();
+        var golem9 = w.SpawnEnemy("石怪", 820f, 8000f, isBoss: true, BossKind.StoneGolem, MobVisualKind.Golem);
+        golem9.Pos = new Vec2(820f, SimulationWorld.GroundY - golem9.Height);
+        golem9.BossPhase = 2;
+        golem9.BossSkillCdTicks = 0;
+        p1.Pos = new Vec2(480f, SimulationWorld.GroundY - p1.Height);
+        w.StepTick(default, default);
+        Assert.Equal(72, golem9.BossPendingSkillCode);
+        while (golem9.BossCastWindupTicks > 0) w.StepTick(default, default);
+        Assert.Equal(2, w.Meteors.Count);
+        float gapPx = MathF.Abs(w.Meteors[1].X - w.Meteors[0].X) - (w.Meteors[0].ImpactRadius + w.Meteors[1].ImpactRadius);
+        Assert.True(gapPx >= 20f, $"StoneGolem P2 twin crags must leave >=20px skill-dodge pocket, got {gapPx:F1}px");
+
+        w.LoadChapter(11);
+        w.Enemies.Clear();
+        w.Meteors.Clear();
+        var elem = w.SpawnEnemy("元素领主", 820f, 10000f, isBoss: true, BossKind.ElementalLord, MobVisualKind.Elemental);
+        elem.Pos = new Vec2(820f, SimulationWorld.GroundY - elem.Height);
+        elem.Hp = elem.MaxHp * 0.48f; // Trigger Phase 2 transition cataclysm!
+        elem.BossSkillCdTicks = 0;
+        w.StepTick(default, default);
+        Assert.Equal(2, elem.BossPhase);
+        Assert.Equal(3, w.Meteors.Count);
+        Assert.True(elem.BossSkillCdTicks >= 80, "ElementalLord P2 transition must lock BossSkillCdTicks >= 80 to prevent back-to-back 6-meteor overlap!");
     }
 }

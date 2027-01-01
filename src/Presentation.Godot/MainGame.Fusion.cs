@@ -11,13 +11,16 @@ public partial class MainGame
     // ─── V7 Royal Pet Armor Fusion (灵宠化铠) Hand-Painted Sprite Sheets & VFX Textures ───
     private Texture2D? _texSwLevitateBase;
     private Texture2D? _texMgLevitateBase;
-    private Image? _baseSwLevImg, _maskSwLevImg, _baseMgLevImg, _maskMgLevImg;
+    private Texture2D? _texArLevitateBase;
+    private Image? _baseSwLevImg, _maskSwLevImg, _baseMgLevImg, _maskMgLevImg, _baseArLevImg, _maskArLevImg;
     private readonly Dictionary<int, Texture2D> _equippedLevitateCache = new();
 
     private readonly Texture2D?[] _sheetFusionSwDragon = new Texture2D?[2]; // [0]=Form3, [1]=Form4 (1536x256, 6 frames)
     private readonly Texture2D?[] _sheetFusionSwTiger  = new Texture2D?[2];
     private readonly Texture2D?[] _sheetFusionMgDragon = new Texture2D?[2];
     private readonly Texture2D?[] _sheetFusionMgTiger  = new Texture2D?[2];
+    private readonly Texture2D?[] _sheetFusionArDragon = new Texture2D?[2];
+    private readonly Texture2D?[] _sheetFusionArTiger  = new Texture2D?[2];
 
     private readonly Texture2D?[] _sheetFusionWingsDragon = new Texture2D?[2]; // 2040x320, 6 flap frames (340x320)
     private readonly Texture2D?[] _sheetFusionTailSw      = new Texture2D?[2]; // 2040x320, 6 pose frames (340x320)
@@ -41,6 +44,11 @@ public partial class MainGame
     private Texture2D? _vfxFusionPuffFire2;
     private Texture2D? _vfxFusionFrostWheel;
     private Texture2D? _vfxFusionFrostSlash;
+    private Texture2D? _texWpDragonSword, _texWpDragonDagger, _texWpDragonDualBlades, _texWpDragonGreatsword, _texWpDragonAxe, _texWpDragonShield;
+    private Texture2D? _texWpDragonWand, _texWpDragonGrandStaff, _texWpDragonScythe, _texWpDragonTome, _texWpDragonOrbFocus, _texWpDragonBanner, _texWpDragonBow, _texWpDragonArrow;
+    private Texture2D? _texWpTigerSword, _texWpTigerDagger, _texWpTigerDualBlades, _texWpTigerGreatsword, _texWpTigerAxe, _texWpTigerShield;
+    private Texture2D? _texWpTigerWand, _texWpTigerGrandStaff, _texWpTigerScythe, _texWpTigerTome, _texWpTigerOrbFocus, _texWpTigerBanner, _texWpTigerBow, _texWpTigerArrow;
+    private Texture2D? _vfxProjDragonWandSpear, _vfxProjDragonScytheWave, _vfxProjTigerWandFang, _vfxProjTigerScytheWave;
 
     private bool _fusionAuditMode = false;
     private int _fusionAuditTick = 0;
@@ -49,19 +57,26 @@ public partial class MainGame
     {
         _texSwLevitateBase = LoadSprite("res://assets/sprites/hero_swordsman_levitate.png");
         _texMgLevitateBase = LoadSprite("res://assets/sprites/hero_mage_levitate.png");
+        _texArLevitateBase = LoadSprite("res://assets/sprites/hero_archer_levitate.png");
         _baseSwLevImg = _texSwLevitateBase?.GetImage();
         _baseMgLevImg = _texMgLevitateBase?.GetImage();
+        _baseArLevImg = _texArLevitateBase?.GetImage();
         _maskSwLevImg = LoadSprite("res://assets/sprites/hero_swordsman_levitate_mask.png")?.GetImage();
         _maskMgLevImg = LoadSprite("res://assets/sprites/hero_mage_levitate_mask.png")?.GetImage();
+        _maskArLevImg = LoadSprite("res://assets/sprites/hero_archer_levitate_mask.png")?.GetImage();
 
-        _sheetFusionSwDragon[0] = LoadSprite("res://assets/sprites/fusion_sw_dragon_f3_sheet.png");
-        _sheetFusionSwDragon[1] = LoadSprite("res://assets/sprites/fusion_sw_dragon_f4_sheet.png") ?? _sheetFusionSwDragon[0];
-        _sheetFusionSwTiger[0]  = LoadSprite("res://assets/sprites/fusion_sw_tiger_f3_sheet.png");
-        _sheetFusionSwTiger[1]  = LoadSprite("res://assets/sprites/fusion_sw_tiger_f4_sheet.png")  ?? _sheetFusionSwTiger[0];
-        _sheetFusionMgDragon[0] = LoadSprite("res://assets/sprites/fusion_mg_dragon_f3_sheet.png");
-        _sheetFusionMgDragon[1] = LoadSprite("res://assets/sprites/fusion_mg_dragon_f4_sheet.png") ?? _sheetFusionMgDragon[0];
-        _sheetFusionMgTiger[0]  = LoadSprite("res://assets/sprites/fusion_mg_tiger_f3_sheet.png");
-        _sheetFusionMgTiger[1]  = LoadSprite("res://assets/sprites/fusion_mg_tiger_f4_sheet.png")  ?? _sheetFusionMgTiger[0];
+        _sheetFusionSwDragon[0] = LoadHeroMipmappedSheet("res://assets/sprites/fusion_sw_dragon_f3_sheet.png", out _);
+        _sheetFusionSwDragon[1] = LoadHeroMipmappedSheet("res://assets/sprites/fusion_sw_dragon_f4_sheet.png", out _) ?? _sheetFusionSwDragon[0];
+        _sheetFusionSwTiger[0]  = LoadHeroMipmappedSheet("res://assets/sprites/fusion_sw_tiger_f3_sheet.png", out _);
+        _sheetFusionSwTiger[1]  = LoadHeroMipmappedSheet("res://assets/sprites/fusion_sw_tiger_f4_sheet.png", out _)  ?? _sheetFusionSwTiger[0];
+        _sheetFusionMgDragon[0] = LoadHeroMipmappedSheet("res://assets/sprites/fusion_mg_dragon_f3_sheet.png", out _);
+        _sheetFusionMgDragon[1] = LoadHeroMipmappedSheet("res://assets/sprites/fusion_mg_dragon_f4_sheet.png", out _) ?? _sheetFusionMgDragon[0];
+        _sheetFusionMgTiger[0]  = LoadHeroMipmappedSheet("res://assets/sprites/fusion_mg_tiger_f3_sheet.png", out _);
+        _sheetFusionMgTiger[1]  = LoadHeroMipmappedSheet("res://assets/sprites/fusion_mg_tiger_f4_sheet.png", out _)  ?? _sheetFusionMgTiger[0];
+        _sheetFusionArDragon[0] = LoadHeroMipmappedSheet("res://assets/sprites/fusion_ar_dragon_f3_sheet.png", out _);
+        _sheetFusionArDragon[1] = LoadHeroMipmappedSheet("res://assets/sprites/fusion_ar_dragon_f4_sheet.png", out _) ?? _sheetFusionArDragon[0];
+        _sheetFusionArTiger[0]  = LoadHeroMipmappedSheet("res://assets/sprites/fusion_ar_tiger_f3_sheet.png", out _);
+        _sheetFusionArTiger[1]  = LoadHeroMipmappedSheet("res://assets/sprites/fusion_ar_tiger_f4_sheet.png", out _)  ?? _sheetFusionArTiger[0];
 
         _sheetFusionWingsDragon[0] = LoadSprite("res://assets/sprites/fusion_wings_dragon_f3_sheet.png");
         _sheetFusionWingsDragon[1] = LoadSprite("res://assets/sprites/fusion_wings_dragon_f4_sheet.png") ?? _sheetFusionWingsDragon[0];
@@ -88,6 +103,42 @@ public partial class MainGame
         _vfxFusionPuffFire2        = LoadSprite("res://assets/sprites/vfx_fusion_puff_fire_2.png");
         _vfxFusionFrostWheel       = LoadSprite("res://assets/sprites/vfx_fusion_frost_wheel.png");
         _vfxFusionFrostSlash       = LoadSprite("res://assets/sprites/vfx_fusion_frost_slash.png");
+
+        // 24 Bespoke Frost-Dragon & Flame-Tiger Transformed Weapon Sprites (all 12 WeaponCategory types x 2 Royal Pets!)
+        _texWpDragonSword      = LoadSprite("res://assets/sprites/wp_dragon_sword.png");
+        _texWpDragonDagger     = LoadSprite("res://assets/sprites/wp_dragon_dagger.png");
+        _texWpDragonDualBlades = LoadSprite("res://assets/sprites/wp_dragon_dual_blades.png");
+        _texWpDragonGreatsword = LoadSprite("res://assets/sprites/wp_dragon_greatsword.png");
+        _texWpDragonAxe        = LoadSprite("res://assets/sprites/wp_dragon_axe.png");
+        _texWpDragonShield     = LoadSprite("res://assets/sprites/wp_dragon_shield.png");
+        _texWpDragonWand       = LoadSprite("res://assets/sprites/wp_dragon_wand.png");
+        _texWpDragonGrandStaff = LoadSprite("res://assets/sprites/wp_dragon_grand_staff.png");
+        _texWpDragonScythe     = LoadSprite("res://assets/sprites/wp_dragon_scythe.png");
+        _texWpDragonTome       = LoadSprite("res://assets/sprites/wp_dragon_tome.png");
+        _texWpDragonOrbFocus   = LoadSprite("res://assets/sprites/wp_dragon_orb_focus.png");
+        _texWpDragonBanner     = LoadSprite("res://assets/sprites/wp_dragon_banner.png");
+
+        _texWpTigerSword       = LoadSprite("res://assets/sprites/wp_tiger_sword.png");
+        _texWpTigerDagger      = LoadSprite("res://assets/sprites/wp_tiger_dagger.png");
+        _texWpTigerDualBlades  = LoadSprite("res://assets/sprites/wp_tiger_dual_blades.png");
+        _texWpTigerGreatsword  = LoadSprite("res://assets/sprites/wp_tiger_greatsword.png");
+        _texWpTigerAxe         = LoadSprite("res://assets/sprites/wp_tiger_axe.png");
+        _texWpTigerShield      = LoadSprite("res://assets/sprites/wp_tiger_shield.png");
+        _texWpTigerWand        = LoadSprite("res://assets/sprites/wp_tiger_wand.png");
+        _texWpTigerGrandStaff  = LoadSprite("res://assets/sprites/wp_tiger_grand_staff.png");
+        _texWpTigerScythe      = LoadSprite("res://assets/sprites/wp_tiger_scythe.png");
+        _texWpTigerTome        = LoadSprite("res://assets/sprites/wp_tiger_tome.png");
+        _texWpTigerOrbFocus    = LoadSprite("res://assets/sprites/wp_tiger_orb_focus.png");
+        _texWpTigerBanner      = LoadSprite("res://assets/sprites/wp_tiger_banner.png");
+        _texWpDragonBow        = LoadSprite("res://assets/sprites/wp_dragon_bow.png");
+        _texWpDragonArrow      = LoadSprite("res://assets/sprites/wp_dragon_arrow.png");
+        _texWpTigerBow         = LoadSprite("res://assets/sprites/wp_tiger_bow.png");
+        _texWpTigerArrow       = LoadSprite("res://assets/sprites/wp_tiger_arrow.png");
+
+        _vfxProjDragonWandSpear  = LoadSprite("res://assets/sprites/vfx_proj_dragon_wand_spear.png");
+        _vfxProjDragonScytheWave = LoadSprite("res://assets/sprites/vfx_proj_dragon_scythe_wave.png");
+        _vfxProjTigerWandFang    = LoadSprite("res://assets/sprites/vfx_proj_tiger_wand_fang.png");
+        _vfxProjTigerScytheWave  = LoadSprite("res://assets/sprites/vfx_proj_tiger_scythe_wave.png");
     }
 
     private static float SmoothStep01(float edge0, float edge1, float x)
@@ -97,12 +148,62 @@ public partial class MainGame
         return t * t * (3f - 2f * t);
     }
 
+
+    private Texture2D? GetFusionTransformedWeaponTexture(WeaponCategory cat, string fusionLineId)
+    {
+        if (fusionLineId == "frost_dragon")
+        {
+            return cat switch
+            {
+                WeaponCategory.Sword      => _texWpDragonSword,
+                WeaponCategory.Dagger     => _texWpDragonDagger,
+                WeaponCategory.DualBlades => _texWpDragonDualBlades,
+                WeaponCategory.Greatsword => _texWpDragonGreatsword,
+                WeaponCategory.Axe        => _texWpDragonAxe,
+                WeaponCategory.Shield     => _texWpDragonShield,
+                WeaponCategory.Wand       => _texWpDragonWand,
+                WeaponCategory.Staff      => _texWpDragonGrandStaff,
+                WeaponCategory.Scythe     => _texWpDragonScythe,
+                WeaponCategory.Tome       => _texWpDragonTome,
+                WeaponCategory.OrbFocus   => _texWpDragonOrbFocus,
+                WeaponCategory.Banner     => _texWpDragonBanner,
+                WeaponCategory.Bow        => _texWpDragonBow,
+                WeaponCategory.Arrow      => _texWpDragonArrow,
+                _                         => null
+            };
+        }
+        if (fusionLineId == "flame_tiger")
+        {
+            return cat switch
+            {
+                WeaponCategory.Sword      => _texWpTigerSword,
+                WeaponCategory.Dagger     => _texWpTigerDagger,
+                WeaponCategory.DualBlades => _texWpTigerDualBlades,
+                WeaponCategory.Greatsword => _texWpTigerGreatsword,
+                WeaponCategory.Axe        => _texWpTigerAxe,
+                WeaponCategory.Shield     => _texWpTigerShield,
+                WeaponCategory.Wand       => _texWpTigerWand,
+                WeaponCategory.Staff      => _texWpTigerGrandStaff,
+                WeaponCategory.Scythe     => _texWpTigerScythe,
+                WeaponCategory.Tome       => _texWpTigerTome,
+                WeaponCategory.OrbFocus   => _texWpTigerOrbFocus,
+                WeaponCategory.Banner     => _texWpTigerBanner,
+                WeaponCategory.Bow        => _texWpTigerBow,
+                WeaponCategory.Arrow      => _texWpTigerArrow,
+                _                         => null
+            };
+        }
+        return null;
+    }
+
     private Texture2D? GetFusionArmorSheet(PlayerEntity p)
     {
         int fIdx = p.FusionEvoForm >= 4 ? 1 : 0;
         bool isDragon = p.FusionPetLineId == "frost_dragon";
         if (p.Class == PlayerClass.Mage)
             return isDragon ? _sheetFusionMgDragon[fIdx] : _sheetFusionMgTiger[fIdx];
+        if (p.Class == PlayerClass.Archer)
+            return isDragon ? _sheetFusionArDragon[fIdx] : _sheetFusionArTiger[fIdx];
         return isDragon ? _sheetFusionSwDragon[fIdx] : _sheetFusionSwTiger[fIdx];
     }
 
@@ -112,10 +213,9 @@ public partial class MainGame
     /// </summary>
     private Texture2D? GetEquippedBaseLevitateTexture(PlayerEntity p)
     {
-        bool isMage = p.Class == PlayerClass.Mage;
-        var fallback = isMage ? _texMgLevitateBase : _texSwLevitateBase;
-        var baseImg = isMage ? _baseMgLevImg : _baseSwLevImg;
-        var maskImg = isMage ? _maskMgLevImg : _maskSwLevImg;
+        var fallback = p.Class == PlayerClass.Mage ? _texMgLevitateBase : (p.Class == PlayerClass.Archer ? _texArLevitateBase : _texSwLevitateBase);
+        var baseImg = p.Class == PlayerClass.Mage ? _baseMgLevImg : (p.Class == PlayerClass.Archer ? _baseArLevImg : _baseSwLevImg);
+        var maskImg = p.Class == PlayerClass.Mage ? _maskMgLevImg : (p.Class == PlayerClass.Archer ? _maskArLevImg : _maskSwLevImg);
         if (baseImg == null || maskImg == null) return fallback;
 
         var eqHelm  = GetEquippedSlotItem(p, EquipSlot.Helmet);
@@ -130,7 +230,7 @@ public partial class MainGame
         if (hKey < 0 && aKey < 0 && cKey < 0 && bKey < 0)
             return fallback;
 
-        int cacheKey = (isMage ? 1 : 0) | ((hKey + 1) << 1) | ((aKey + 1) << 5) | ((cKey + 1) << 9) | ((bKey + 1) << 13);
+        int cacheKey = ((int)p.Class & 0x3) | ((hKey + 1) << 2) | ((aKey + 1) << 6) | ((cKey + 1) << 10) | ((bKey + 1) << 14);
         if (_equippedLevitateCache.TryGetValue(cacheKey, out var cached))
             return cached;
 
@@ -177,7 +277,7 @@ public partial class MainGame
             srcBytes[o + 2] = (byte)Math.Clamp((int)(lum * tn.B * tn.Boost), 0, 255);
         }
 
-        if (!isMage && hKey >= 0)
+        if (p.Class == PlayerClass.Swordsman && hKey >= 0)
         {
             (Image? hImg, int hs, float xFrac, int yOff, float hr, float hg, float hb) = (Rarity)hKey switch
             {
@@ -244,24 +344,35 @@ public partial class MainGame
         }
 
         baked.SetData(w, h, false, Image.Format.Rgba8, srcBytes);
-        var tex = ImageTexture.CreateFromImage(baked);
+        var tex = CreateMipmappedHeroTexture(baked);
         _equippedLevitateCache[cacheKey] = tex;
         return tex;
     }
 
-    private Texture2D? ResolveHeroRenderSheet(PlayerEntity p, int desiredFrameIdx, out int renderFrameIdx, out int totalFrames)
+    private Texture2D? ResolveHeroRenderSheet(PlayerEntity p, int desiredFrameIdx, out int renderFrameIdx, out int totalFrames, int locoFrame12 = -1)
     {
         if (p.IsFusionArmorVisible)
         {
             var fSheet = GetFusionArmorSheet(p);
             if (fSheet != null)
             {
-                renderFrameIdx = Math.Clamp(desiredFrameIdx, 0, 5);
+                if (locoFrame12 >= 0)
+                {
+                    // Never pick Frame 2 (spread-arms jump pose on Mage) or rigid Frame 0 during ground locomotion!
+                    if (p.Class == PlayerClass.Mage)
+                        renderFrameIdx = 1;
+                    else
+                        renderFrameIdx = ((locoFrame12 % 6) is 0 or 3) ? 2 : 1;
+                }
+                else
+                {
+                    renderFrameIdx = Math.Clamp(desiredFrameIdx, 0, 5);
+                }
                 totalFrames = 6;
                 return fSheet;
             }
         }
-        if (p.IsPetFusionCasting && desiredFrameIdx == 5)
+        if ((p.IsPetFusionCasting || (p.Class is PlayerClass.Mage or PlayerClass.Archer && _world.GetMageCastHoldTicks(p.PlayerIndex) > 0 && !p.OnGround)) && desiredFrameIdx == 5)
         {
             var levTex = GetEquippedBaseLevitateTexture(p);
             if (levTex != null)
@@ -269,6 +380,16 @@ public partial class MainGame
                 renderFrameIdx = 0;
                 totalFrames = 1;
                 return levTex;
+            }
+        }
+        if (locoFrame12 >= 0)
+        {
+            var locoSheet = GetEquippedHeroLocoSheet(p);
+            if (locoSheet != null)
+            {
+                renderFrameIdx = Math.Clamp(locoFrame12, 0, 11);
+                totalFrames = 12;
+                return locoSheet;
             }
         }
         renderFrameIdx = Math.Clamp(desiredFrameIdx, 0, 4);
@@ -359,7 +480,7 @@ public partial class MainGame
         // CROP_BOX = (24, 18, 364, 338) -> 340x320 cell; hero bottom-center (244, 310) -> (220, 292) inside cell!
         float pxW = drawW / 256f;
         float pxH = drawH / 256f;
-        float yBiasPx = (isMage && isDragon) ? 4f : 0f;
+        float yBiasPx = ((p.Class is PlayerClass.Mage or PlayerClass.Archer) && isDragon) ? 4f : 0f;
         float unfurlScale = 1f;
         if (p.IsPetFusionCasting)
         {

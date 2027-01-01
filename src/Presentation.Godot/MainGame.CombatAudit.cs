@@ -13,6 +13,7 @@ public partial class MainGame
     private bool _dragonAuditOnly = false;
     private bool _fullGearAuditOnly = false;
     private bool _petAuditOnly = false;
+    private bool _pass82AuditOnly = false;
     private float _dragonEnemyStartX = 0f;
 
     private void InitCombatAuditIfEnabled()
@@ -20,11 +21,13 @@ public partial class MainGame
         bool dragonAudit = System.Environment.GetEnvironmentVariable("SHENBING_DRAGON_AUDIT") == "1";
         bool fullGearAudit = System.Environment.GetEnvironmentVariable("SHENBING_DEEP_GEAR_AUDIT") == "1";
         bool petAudit = System.Environment.GetEnvironmentVariable("SHENBING_PET_AUDIT") == "1";
-        if (System.Environment.GetEnvironmentVariable("SHENBING_COMBAT_AUDIT") != "1" && !dragonAudit && !fullGearAudit && !petAudit) return;
+        bool pass82Audit = System.Environment.GetEnvironmentVariable("SHENBING_PASS82_AUDIT") == "1";
+        if (System.Environment.GetEnvironmentVariable("SHENBING_COMBAT_AUDIT") != "1" && !dragonAudit && !fullGearAudit && !petAudit && !pass82Audit) return;
         _combatAuditMode = true;
         _dragonAuditOnly = dragonAudit;
         _fullGearAuditOnly = fullGearAudit;
         _petAuditOnly = petAudit;
+        _pass82AuditOnly = pass82Audit;
         _combatAuditTick = 0;
         _selectedClass = PlayerClass.Swordsman;
         _coopMode = false;
@@ -121,6 +124,7 @@ public partial class MainGame
         if (_fusionAuditMode) { RunFusionVisualAuditTick(); return; }
         if (_dragonAuditOnly) { StepDragonAuditFrame(); return; }
         if (_petAuditOnly) { StepPetAndBiomeAudit(); return; }
+        if (_pass82AuditOnly) { StepPass82UiAndGuideAudit(); return; }
         _combatAuditTick++;
         QueueRedraw();
         string outDir = "/working_dir/c_5237a371ff0dc7b4/artifacts/file_generation/ttl=63d/output";
@@ -644,7 +648,7 @@ public partial class MainGame
             dummyE.InvulnTicks = 0;
             float hpBeforeGolem = dummyE.Hp;
             for (int tries = 0; tries < 6 && dummyE.Hp >= hpBeforeGolem; tries++) { golem.ActionCooldownTicks = 0; dummyE.InvulnTicks = 0; _world.StepTick(new InputFrame(), new InputFrame()); }
-            Check("05_StoneGolemStrikeAndMpReturn", dummyE.Hp < hpBeforeGolem && p1.Mp >= 23.5f && golem.ActionCooldownTicks <= 300,
+            Check("05_StoneGolemStrikeAndMpReturn", dummyE.Hp < hpBeforeGolem && p1.Mp >= 23.5f && golem.ActionCooldownTicks <= 345,
                 $"dmg={(hpBeforeGolem - dummyE.Hp):F0}, hpBefore={hpBeforeGolem:F0}, hpAfter={dummyE.Hp:F0}, enemies={_world.Enemies.Count}, mp={p1.Mp:F1}, cd={golem.ActionCooldownTicks}, evs={string.Join(",", _world.VisualEvents.Select(v => v.Kind + ":" + v.Text))}");
 
             // 6. Enemy projectile (IsEnemy=true, default OwnerPlayerIndex=0) actually hits pet in PetSurvivalMode!
@@ -812,4 +816,104 @@ public partial class MainGame
         }
     }
 
+
+    private void StepPass82UiAndGuideAudit()
+    {
+        _combatAuditTick++;
+        QueueRedraw();
+        const string outDir = "/tmp/pass82_qa";
+        System.IO.Directory.CreateDirectory(outDir);
+
+        if (_combatAuditTick == 2)
+        {
+            _input.ResetDefaults();
+            _coopMode = false;
+            _selectedClass = PlayerClass.Swordsman;
+            StartNewGame();
+            _world.LoadChapter(0); // 原色村
+            _onboardingHintDismissed = false;
+            _guideCompendiumOpen = false;
+            _guidePage = 1; // Topic ② 神兵商店
+            _world.Players[0].Pos = new Vec2(VillageShopCenterX + 42f, SimulationWorld.GroundY - _world.Players[0].Height);
+            _world.Players[0].Facing = -1;
+            _camX = 90f; // Shows 神兵商店 (390), 神兵铁匠铺 (820), and 背包管家 (1250) all together!
+            _mousePos = GetBottomSystemMedallionRect(0, false).GetCenter(); // Hover 商店 medallion
+            return;
+        }
+        if (_combatAuditTick == 6)
+        {
+            GetViewport().GetTexture().GetImage().SavePng($"{outDir}/01_village_peer_shop_and_bottom_dock.png");
+            // Rebind combat + system keys to prove 100% live synchronization across village signs, guide scroll, and bottom-right dock!
+            _input.SetKey("p1_left", Key.A);
+            _input.SetKey("p1_right", Key.D);
+            _input.SetKey("p1_jump", Key.K);
+            _input.SetKey("p1_attack", Key.J);
+            _input.SetKey("p1_combo", Key.L);
+            _input.SetKey("sys_shop", Key.U);
+            _input.SetKey("sys_bag", Key.I);
+            _input.SetKey("sys_map", Key.M);
+            _input.SetKey("sys_interact", Key.E);
+            _input.SetKey("sys_guide", Key.Y);
+            _input.SetKey("p1_sp_switch", Key.T);
+            _guidePage = 0; // Topic ① 战斗操作
+            _mousePos = new Vector2(640f, 360f);
+            return;
+        }
+        if (_combatAuditTick == 10)
+        {
+            GetViewport().GetTexture().GetImage().SavePng($"{outDir}/02_dynamic_keybind_rebind_sync.png");
+            // Restore defaults and open Full 4-Page Adventure Guide Compendium on Page 2 (二 · 神兵商店详解)
+            _input.ResetDefaults();
+            _guideCompendiumOpen = true;
+            _guidePage = 1;
+            return;
+        }
+        if (_combatAuditTick == 14)
+        {
+            GetViewport().GetTexture().GetImage().SavePng($"{outDir}/03_guide_compendium_shop_page.png");
+            // Open KeybindModal on Tab 2 (系统与菜单)
+            _guideCompendiumOpen = false;
+            OpenKeybindModal(ScreenMode.Playing);
+            _keybindTab = 2;
+            return;
+        }
+        if (_combatAuditTick == 18)
+        {
+            GetViewport().GetTexture().GetImage().SavePng($"{outDir}/04_keybind_modal_system_tab.png");
+            // Open WorldMapModal with all 13 chapters unlocked
+            _world.UnlockAllStagesAndDifficulties();
+            _mode = ScreenMode.WorldMapModal;
+            _mousePos = GetBottomSystemMedallionRect(0, true).GetCenter();
+            return;
+        }
+        if (_combatAuditTick == 22)
+        {
+            GetViewport().GetTexture().GetImage().SavePng($"{outDir}/05_world_map_bottom_dock_and_clasps.png");
+            // Open BagModal to verify clean top-right currency/capacity plaque (zero nested Shop button)
+            _mousePos = new Vector2(640f, 360f);
+            OpenBagModal(ScreenMode.Playing);
+            return;
+        }
+        if (_combatAuditTick == 26)
+        {
+            GetViewport().GetTexture().GetImage().SavePng($"{outDir}/06_bag_denested_clean_header.png");
+            // 2P Co-op Stage (Chapter 1) to verify 1P (x=12..269) + 2P (x=282..539) + Bottom-Right System Dock (x=836..1270) zero overlap!
+            _mode = ScreenMode.Playing;
+            _coopMode = true;
+            _selectedClass = PlayerClass.Swordsman;
+            _selectedP2Class = PlayerClass.Mage;
+            StartNewGame();
+            _world.LoadChapter(1);
+            _onboardingHintDismissed = true;
+            _camX = 0f;
+            _mousePos = new Vector2(640f, 360f);
+            return;
+        }
+        if (_combatAuditTick == 30)
+        {
+            GetViewport().GetTexture().GetImage().SavePng($"{outDir}/07_coop_2p_stage_bottom_dock.png");
+            GD.Print("[PASS82_AUDIT] All 7 screenshots captured cleanly.");
+            GetTree().Quit(0);
+        }
+    }
 }

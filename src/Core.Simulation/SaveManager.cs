@@ -23,6 +23,7 @@ public sealed class SaveManager
     public const int MaxSlots = 10;
 
     private readonly string _saveDir;
+    private readonly Dictionary<string, long> _verifiedSessionLengths = new();
     public string SaveDir => _saveDir;
 
     public SaveManager(string saveDir)
@@ -50,8 +51,15 @@ public sealed class SaveManager
         string tmpPath = GetPath(data.Mode, slot, ".tmp");
         string bakPath = GetPath(data.Mode, slot, ".bak");
 
-        // Freeze pre-upgrade archive if livePath currently holds an older schema save!
-        TryFreezePreUpgradeArchiveIfNeeded(livePath, data.Mode, slot);
+        bool liveExists = File.Exists(livePath);
+        bool alreadyVerifiedInSession = liveExists &&
+            _verifiedSessionLengths.TryGetValue(livePath, out long vLen) &&
+            new FileInfo(livePath).Length == vLen;
+        if (!alreadyVerifiedInSession)
+        {
+            // Freeze pre-upgrade archive if livePath currently holds an older schema save!
+            TryFreezePreUpgradeArchiveIfNeeded(livePath, data.Mode, slot);
+        }
 
         using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
         using (var sw = new StreamWriter(fs, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
@@ -61,13 +69,17 @@ public sealed class SaveManager
             fs.Flush(true);
         }
 
-        if (File.Exists(livePath) && TryReadVerifiedInternal(livePath, data.Mode, slot, freezeArchive: false, out _, out var prevStatus) &&
-            prevStatus == SaveLoadStatus.Ok)
+        if (liveExists)
         {
-            File.Copy(livePath, bakPath, overwrite: true);
+            bool canPromoteToBackup = alreadyVerifiedInSession ||
+                (TryReadVerifiedInternal(livePath, data.Mode, slot, freezeArchive: false, out _, out var prevStatus) &&
+                 prevStatus == SaveLoadStatus.Ok);
+            if (canPromoteToBackup)
+                File.Copy(livePath, bakPath, overwrite: true);
         }
 
         File.Move(tmpPath, livePath, overwrite: true);
+        _verifiedSessionLengths[livePath] = Encoding.UTF8.GetByteCount(finalJson);
     }
 
     public bool HasSave(string mode, int slot) =>
@@ -85,6 +97,7 @@ public sealed class SaveManager
 
     public void DeleteSave(string mode, int slot)
     {
+        _verifiedSessionLengths.Remove(GetPath(mode, slot));
         foreach (string suffix in new[] { "", ".bak", ".tmp" })
         {
             string p = GetPath(mode, slot, suffix);
@@ -129,17 +142,22 @@ public sealed class SaveManager
         return data;
     }
 
+    public static string FormatSaveSummary(SaveDataV2 data)
+    {
+        int lv = data.Players.Count > 0 ? data.Players[0].Level : 1;
+        string pTag = data.Players.Count > 1 ? "2P同屏" : "1P单人";
+        string chName = SimulationWorld.GetChapterName(data.CurrentChapter);
+        if (chName.Contains('(')) chName = chName[..chName.IndexOf('(')].Trim();
+        return $"{chName} · {pTag} · Lv.{lv} · {data.SharedGold}G";
+    }
+
     public string? TryPeekSummary(string mode, int slot)
     {
         var (data, status) = LoadWithStatus(mode, slot);
         if (status == SaveLoadStatus.NewerVersion) return "🔒 高版本存档（受保护，请更新游戏版本）";
         if (status == SaveLoadStatus.Corrupt) return "⚠ 存档已损坏（校验失败）";
         if (data == null) return null;
-        int lv = data.Players.Count > 0 ? data.Players[0].Level : 1;
-        string pTag = data.Players.Count > 1 ? "2P同屏" : "1P单人";
-        string chName = SimulationWorld.GetChapterName(data.CurrentChapter);
-        if (chName.Contains('(')) chName = chName[..chName.IndexOf('(')].Trim();
-        return $"{chName} · {pTag} · Lv.{lv} · {data.SharedGold}G";
+        return FormatSaveSummary(data);
     }
 
     public (SaveDataV2? Data, SaveLoadStatus Status) LoadWithStatus(string mode, int slot)
@@ -151,6 +169,7 @@ public sealed class SaveManager
         {
             if (primaryStatus == SaveLoadStatus.NewerVersion)
                 return (null, SaveLoadStatus.NewerVersion);
+            try { _verifiedSessionLengths[livePath] = new FileInfo(livePath).Length; } catch { }
             return (primary, SaveLoadStatus.Ok);
         }
 

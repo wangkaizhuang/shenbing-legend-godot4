@@ -11,16 +11,29 @@ public sealed class ForgeAndEconomyService
     private readonly DeterministicRng _rng;
     public ForgeAndEconomyService(DeterministicRng rng) => _rng = rng;
 
-    public static int GetGoldCost(int currentEnhanceLevel)
+    public static bool IsDualSlotArcherWeapon(ItemInstance? item) =>
+        item != null && item.Slot == EquipSlot.Weapon && (item.Category == WeaponCategory.Bow || item.Category == WeaponCategory.Arrow);
+
+    public static int GetGoldCost(int currentEnhanceLevel, ItemInstance? item = null)
     {
         int nextLv = Math.Clamp(currentEnhanceLevel + 1, 1, 10);
-        return GoldCosts[nextLv];
+        int raw = GoldCosts[nextLv];
+        if (IsDualSlotArcherWeapon(item))
+            return Math.Max(50, ((int)MathF.Round(raw * 0.50f / 10f)) * 10);
+        return raw;
     }
 
-    public static (int EnergyCost, int GoldCost) GetInfuseCost(int currentInfuseLevel)
+    public static (int EnergyCost, int GoldCost) GetInfuseCost(int currentInfuseLevel, ItemInstance? item = null)
     {
         int idx = Math.Clamp(currentInfuseLevel, 1, 4);
-        return (InfuseEnergyCosts[idx], InfuseGoldCosts[idx]);
+        int eCost = InfuseEnergyCosts[idx];
+        int gCost = InfuseGoldCosts[idx];
+        if (IsDualSlotArcherWeapon(item))
+        {
+            eCost = Math.Max(50, ((int)MathF.Round(eCost * 0.50f / 5f)) * 5);
+            gCost = Math.Max(400, ((int)MathF.Round(gCost * 0.50f / 50f)) * 50);
+        }
+        return (eCost, gCost);
     }
 
     public static float GetInfuseStatBonusPct(int infuseLevel) => infuseLevel switch
@@ -64,18 +77,61 @@ public sealed class ForgeAndEconomyService
         return Math.Clamp(rate, 0.15f, 1.0f);
     }
 
+    private static float ResolveBaseBowRangeBonus(ItemInstance item)
+    {
+        if (item.BaseBowRangeBonus > 0f) return item.BaseBowRangeBonus;
+        if (item.BaseBowRangeBonus == 0f && item.BowRangeBonus <= 0f) return 0f;
+        float perLv = item.Category == WeaponCategory.Bow ? 0.030f : (item.Slot == EquipSlot.Talisman && item.ClassReq == ClassRequirement.ArcherOnly ? 0.008f : 0f);
+        return MathF.Max(0f, MathF.Round(item.BowRangeBonus - Math.Max(0, item.EnhanceLevel) * perLv, 3));
+    }
+
+    private static int ResolveBaseArrowPierce(ItemInstance item)
+    {
+        if (item.BaseArrowPierce > 0) return item.BaseArrowPierce;
+        if (item.BaseArrowPierce == 0 && item.ArrowPierce <= 0) return item.Category == WeaponCategory.Arrow ? 1 : 0;
+        int dec = item.Category == WeaponCategory.Arrow ? (Math.Max(0, item.EnhanceLevel) / 3) : 0;
+        return Math.Max(item.Category == WeaponCategory.Arrow ? 1 : 0, item.ArrowPierce - dec);
+    }
+
+    public static float PreviewNextQuiverRangeBonus(ItemInstance item)
+    {
+        float bRng = ResolveBaseBowRangeBonus(item);
+        int nextLv = Math.Min(10, item.EnhanceLevel + 1);
+        return MathF.Round(bRng + nextLv * 0.008f, 3);
+    }
+
+    public static (float AttackSpeed, float BowRangeBonus, float Crit) PreviewNextBowStats(ItemInstance item)
+    {
+        float bSpd = item.BaseAttackSpeed > 0f ? item.BaseAttackSpeed : (item.EnhanceLevel > 0 ? MathF.Round(item.AttackSpeed / (1f + item.EnhanceLevel * 0.022f), 3) : item.AttackSpeed);
+        float bRng = ResolveBaseBowRangeBonus(item);
+        float bCrt = (item.BaseCrit > 0f || (item.BaseCrit == 0f && item.Crit <= 0f)) ? MathF.Max(0f, item.BaseCrit) : MathF.Max(0f, MathF.Round(item.Crit - item.EnhanceLevel * 0.008f, 3));
+        int nextLv = Math.Min(10, item.EnhanceLevel + 1);
+        return (
+            MathF.Round(bSpd * (1f + nextLv * 0.022f), 3),
+            MathF.Round(bRng + nextLv * 0.030f, 3),
+            MathF.Round(bCrt + nextLv * 0.008f, 3)
+        );
+    }
+
+    public static int PreviewNextArrowPierce(ItemInstance item)
+    {
+        int bPierce = Math.Max(1, ResolveBaseArrowPierce(item));
+        int nextLv = Math.Min(10, item.EnhanceLevel + 1);
+        return bPierce + (nextLv / 3);
+    }
+
     public static (float Atk, float Mag, float Def, float Hp, float Mp) PreviewNextStats(ItemInstance item)
     {
-        // 每级强化基础主属性 +10%（+10 总计 +100%）
         float bAtk = item.BaseAtk >= 0f ? item.BaseAtk : item.Atk;
         float bMag = item.BaseMag >= 0f ? item.BaseMag : item.Mag;
         float bDef = item.BaseDef >= 0f ? item.BaseDef : item.Def;
         float bHp  = item.BaseBonusHp >= 0f ? item.BaseBonusHp : item.BonusHp;
         float bMp  = item.BaseBonusMp >= 0f ? item.BaseBonusMp : item.BonusMp;
         int nextLv = Math.Min(10, item.EnhanceLevel + 1);
+        float atkMult = item.Category == WeaponCategory.Bow ? (1f + nextLv * 0.04f) : (1f + nextLv * 0.10f);
         float mult = 1f + nextLv * 0.10f;
         return (
-            bAtk > 0 ? MathF.Round(bAtk * mult) : 0f,
+            bAtk > 0 ? MathF.Round(bAtk * atkMult) : 0f,
             bMag > 0 ? MathF.Round(bMag * mult) : 0f,
             bDef > 0 ? MathF.Round(bDef * mult) : 0f,
             bHp  > 0 ? MathF.Round(bHp * mult)  : 0f,
@@ -94,7 +150,7 @@ public sealed class ForgeAndEconomyService
     {
         if (item.EnhanceLevel >= 10) return (false, "装备已强化至满级 +10");
         int nextLv = item.EnhanceLevel + 1;
-        int cost = GoldCosts[nextLv];
+        int cost = GetGoldCost(item.EnhanceLevel, item);
         // +1~+5 必成阶段强制仅消耗 1 颗晶石，且不消耗幸运宝石；基础+晶石+祝福已达 100% 时亦不白耗幸运宝石
         int used = nextLv <= 5 ? 1 : Math.Clamp(crystalsUsed, 1, 4);
         while (used > 1 && ComputeSuccessRate(item.EnhanceLevel, used - 1, false, item.EnhanceFailBlessing) >= 1.0f)
@@ -116,6 +172,14 @@ public sealed class ForgeAndEconomyService
             item.BaseBonusHp = item.BonusHp;
             item.BaseBonusMp = item.BonusMp;
         }
+        if (item.BaseAttackSpeed < 0f || (item.BaseAttackSpeed == 0f && item.AttackSpeed > 0f))
+            item.BaseAttackSpeed = item.EnhanceLevel > 0 && item.Category == WeaponCategory.Bow ? MathF.Round(item.AttackSpeed / (1f + item.EnhanceLevel * 0.022f), 3) : item.AttackSpeed;
+        if (item.BaseCrit < 0f || (item.BaseCrit == 0f && item.Crit > 0f))
+            item.BaseCrit = item.EnhanceLevel > 0 && item.Category == WeaponCategory.Bow ? MathF.Max(0f, MathF.Round(item.Crit - item.EnhanceLevel * 0.008f, 3)) : item.Crit;
+        if (item.BaseBowRangeBonus < 0f || (item.BaseBowRangeBonus == 0f && item.BowRangeBonus > 0f))
+            item.BaseBowRangeBonus = ResolveBaseBowRangeBonus(item);
+        if (item.BaseArrowPierce < 0 || (item.BaseArrowPierce == 0 && item.ArrowPierce > 0))
+            item.BaseArrowPierce = ResolveBaseArrowPierce(item);
 
         sharedGold -= cost;
         crystalStock -= used;
@@ -129,6 +193,21 @@ public sealed class ForgeAndEconomyService
         if (ok)
         {
             var nxt = PreviewNextStats(item);
+            if (item.Category == WeaponCategory.Bow)
+            {
+                var bNxt = PreviewNextBowStats(item);
+                item.AttackSpeed = bNxt.AttackSpeed;
+                item.BowRangeBonus = bNxt.BowRangeBonus;
+                item.Crit = bNxt.Crit;
+            }
+            else if (item.Category == WeaponCategory.Arrow)
+            {
+                item.ArrowPierce = PreviewNextArrowPierce(item);
+            }
+            else if (item.Slot == EquipSlot.Talisman && item.ClassReq == ClassRequirement.ArcherOnly && (item.BaseBowRangeBonus >= 0f || item.BowRangeBonus > 0f))
+            {
+                item.BowRangeBonus = PreviewNextQuiverRangeBonus(item);
+            }
             item.EnhanceLevel = nextLv;
             item.EnhanceFailBlessing = 0;
             item.Atk = nxt.Atk;
@@ -136,7 +215,10 @@ public sealed class ForgeAndEconomyService
             item.Def = nxt.Def;
             item.BonusHp = nxt.Hp;
             item.BonusMp = nxt.Mp;
-            return (true, $"强化成功！{item.Name} +{item.EnhanceLevel}");
+            string routeNote = item.Category == WeaponCategory.Bow
+                ? $"（攻击 {item.Atk:0} · 射速 {item.AttackSpeed:0.00} · 射程 +{(int)MathF.Round(item.BowRangeBonus * 100f)}% · 暴击 +{(int)MathF.Round(item.Crit * 100f)}%）"
+                : (item.Category == WeaponCategory.Arrow ? $"（攻击 {item.Atk:0} · 穿透 {item.ArrowPierce}）" : "");
+            return (true, $"强化成功！{item.Name} +{item.EnhanceLevel}{routeNote}");
         }
 
         item.EnhanceFailBlessing = Math.Min(100, item.EnhanceFailBlessing + 15);
@@ -190,7 +272,7 @@ public sealed class ForgeAndEconomyService
         if (!target.IsGodWeapon) return (false, "仅橙金神兵武器支持注灵升级");
         if (target.InfuseLevel >= 5) return (false, $"【{target.Name}】已注灵至满阶 Lv.5");
 
-        var (energyCost, goldCost) = GetInfuseCost(target.InfuseLevel);
+        var (energyCost, goldCost) = GetInfuseCost(target.InfuseLevel, target);
 
         if (manualDuplicate != null)
         {
@@ -229,6 +311,8 @@ public sealed class ForgeAndEconomyService
         }
         else
         {
+            if (target.InfuseLevel >= 3)
+                return (false, $"【{target.Name}】突破 Lv.{target.InfuseLevel + 1} 高阶神兵需消耗 1 把未穿戴的同名神兵本体！");
             if (sharedGold < goldCost) return (false, $"金币不足（需 {goldCost}G）");
             if (spiritEnergy < energyCost) return (false, $"灵能不足（需 {energyCost} 灵能，现有 {spiritEnergy}）");
 
@@ -312,11 +396,26 @@ public sealed class ForgeAndEconomyService
             else
             {
                 float mult = 1f + item.EnhanceLevel * 0.10f;
-                if (item.Atk > 0) item.Atk = MathF.Max(1f, MathF.Round(item.Atk / mult));
+                float atkMult = item.Category == WeaponCategory.Bow ? (1f + item.EnhanceLevel * 0.04f) : mult;
+                if (item.Atk > 0) item.Atk = MathF.Max(1f, MathF.Round(item.Atk / atkMult));
                 if (item.Mag > 0) item.Mag = MathF.Max(1f, MathF.Round(item.Mag / mult));
                 if (item.Def > 0) item.Def = MathF.Max(1f, MathF.Round(item.Def / mult));
                 if (item.BonusHp > 0) item.BonusHp = MathF.Max(1f, MathF.Round(item.BonusHp / mult));
                 if (item.BonusMp > 0) item.BonusMp = MathF.Max(1f, MathF.Round(item.BonusMp / mult));
+            }
+            if (item.BaseAttackSpeed > 0f) item.AttackSpeed = item.BaseAttackSpeed;
+            else if (item.Category == WeaponCategory.Bow && item.EnhanceLevel > 0) item.AttackSpeed = MathF.Round(item.AttackSpeed / (1f + item.EnhanceLevel * 0.022f), 3);
+            if (item.BaseCrit > 0f || (item.BaseCrit == 0f && item.Category != WeaponCategory.Bow)) item.Crit = item.BaseCrit;
+            else if (item.Category == WeaponCategory.Bow && item.EnhanceLevel > 0) item.Crit = MathF.Max(0f, MathF.Round(item.Crit - item.EnhanceLevel * 0.008f, 3));
+            if (item.BowRangeBonus > 0f || item.BaseBowRangeBonus > 0f)
+            {
+                item.BaseBowRangeBonus = ResolveBaseBowRangeBonus(item);
+                item.BowRangeBonus = item.BaseBowRangeBonus;
+            }
+            if (item.Category == WeaponCategory.Arrow || item.ArrowPierce > 0 || item.BaseArrowPierce > 0)
+            {
+                item.BaseArrowPierce = ResolveBaseArrowPierce(item);
+                item.ArrowPierce = item.BaseArrowPierce;
             }
             item.EnhanceLevel = 0;
             item.EnhanceFailBlessing = 0;

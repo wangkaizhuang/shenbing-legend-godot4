@@ -9,3 +9,5 @@ verify_*/
 *.suo
 *.tmp
 .DS_Store
+一键自动上传更新到GitHub.exe
+GitHubAutoSync.exe
